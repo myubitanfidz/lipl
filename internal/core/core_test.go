@@ -1,0 +1,162 @@
+//go:build windows
+
+package core
+
+import (
+    "context"
+    "net"
+    "os"
+    "path/filepath"
+    "testing"
+    "time"
+)
+
+func TestPIDStorePersistenceAndConditionalDelete(t *testing.T) {
+    storePath := filepath.Join(t.TempDir(), "pids.json")
+
+    store, err := NewPIDStore(storePath)
+    if err != nil {
+        t.Fatalf("gagal membuat PIDStore: %v", err)
+    }
+
+    want := PIDRecord{
+        ID:             "nginx",
+        PID:            4321,
+        ExecutableName: "nginx.exe",
+        StartedAt:      time.Now().UTC().Truncate(time.Second),
+    }
+    if err := store.Set(want); err != nil {
+        t.Fatalf("gagal menyimpan PIDRecord: %v", err)
+    }
+
+    reloaded, err := NewPIDStore(storePath)
+    if err != nil {
+        t.Fatalf("gagal memuat ulang PIDStore: %v", err)
+    }
+
+    got, exists := reloaded.Get("nginx")
+    if !exists || got.PID != want.PID || got.ExecutableName != want.ExecutableName {
+        t.Fatalf("data muat ulang tidak cocok: dapat %+v, harap %+v", got, want)
+    }
+
+    // Menghapus dengan PID berbeda tidak boleh menghapus catatan aktif.
+    if err := reloaded.DeleteIfPID("nginx", 9999); err != nil {
+        t.Fatalf("DeleteIfPID gagal: %v", err)
+    }
+    if _, stillThere := reloaded.Get("nginx"); !stillThere {
+        t.Fatalf("catatan seharusnya tetap ada saat PID tidak cocok")
+    }
+
+    if err := reloaded.DeleteIfPID("nginx", want.PID); err != nil {
+        t.Fatalf("DeleteIfPID gagal untuk PID yang cocok: %v", err)
+    }
+    if _, stillThere := reloaded.Get("nginx"); stillThere {
+        t.Fatalf("catatan seharusnya terhapus saat PID cocok")
+    }
+}
+
+func TestInspectPortDetectsActiveListener(t *testing.T) {
+    listener, err := net.Listen("tcp4", "127.0.0.1:0")
+    if err != nil {
+        t.Fatalf("gagal membuka TCP listener uji: %v", err)
+    }
+
+    port := listener.Addr().(*net.TCPAddr).Port
+
+    status, err := InspectPort(port)
+    if err != nil {
+        _ = listener.Close()
+        t.Fatalf("InspectPort mengembalikan error: %v", err)
+    }
+
+    if !status.InUse {
+        _ = listener.Close()
+        t.Fatalf("port %d seharusnya terdeteksi sedang dipakai", port)
+    }
+    if status.PID != os.Getpid() {
+        _ = listener.Close()
+        t.Fatalf("PID pemilik port tidak cocok: dapat %d, harap %d", status.PID, os.Getpid())
+    }
+    if status.ProcessName == "" {
+        _ = listener.Close()
+        t.Fatalf("ProcessName seharusnya terisi untuk PID %d", status.PID)
+    }
+
+    _ = listener.Close()
+
+    afterClose, err := InspectPort(port)
+    if err != nil {
+        t.Fatalf("InspectPort setelah close gagal: %v", err)
+    }
+    if afterClose.InUse {
+        t.Fatalf("port %d seharusnya sudah bebas setelah listener ditutup", port)
+    }
+}
+
+func TestProcessManagerStartStopAndOrphanCleanup(t *testing.T) {
+    tmpDir := t.TempDir()
+    pidFile := filepath.Join(tmpDir, "pids.json")
+    logFile := filepath.Join(tmpDir, "logs", "ping.log")
+
+    pm, err := NewProcessManager(pidFile)
+    if err != nil {
+        t.Fatalf("gagal membuat ProcessManager: %v", err)
+    }
+
+    info, err := pm.Start(ProcessSpec{
+        ID:         "test-ping",
+        BinaryPath: "ping.exe",
+        Args:       []string{"-n", "20", "127.0.0.1"},
+        LogPath:    logFile,
+    })
+    if err != nil {
+        t.Fatalf("gagal menjalankan proses uji: %v", err)
+    }
+    if !info.Running || info.PID <= 0 {
+        t.Fatalf("status awal proses tidak valid: %+v", info)
+    }
+
+    if err := pm.Stop("test-ping", 5*time.Second); err != nil {
+        t.Fatalf("gagal menghentikan proses uji: %v", err)
+    }
+
+    if pm.Status("test-ping").Running {
+        t.Fatalf("status proses seharusnya sudah berhenti")
+    }
+
+    // Simulasi proses yatim (orphan) dari sesi sebelumnya.
+    orphanCmd := newHiddenCommand(context.Background(), "ping.exe", "-n", "20", "127.0.0.1")
+    if err := orphanCmd.Start(); err != nil {
+        t.Fatalf("gagal membuat proses orphan simulasi: %v", err)
+    }
+    t.Cleanup(func() {
+        _ = KillProcessTree(orphanCmd.Process.Pid)
+        _ = orphanCmd.Wait()
+    })
+
+    store, err := NewPIDStore(pidFile)
+    if err != nil {
+        t.Fatalf("gagal membuka PIDStore untuk simulasi orphan: %v", err)
+    }
+    if err := store.Set(PIDRecord{
+        ID:             "orphan-ping",
+        PID:            orphanCmd.Process.Pid,
+        ExecutableName: "ping.exe",
+        StartedAt:      time.Now().UTC(),
+    }); err != nil {
+        t.Fatalf("gagal mencatat orphan simulasi: %v", err)
+    }
+
+    freshPM, err := NewProcessManager(pidFile)
+    if err != nil {
+        t.Fatalf("gagal membuat ProcessManager baru: %v", err)
+    }
+
+    cleaned, err := freshPM.CleanupOrphans()
+    if err != nil {
+        t.Fatalf("CleanupOrphans gagal: %v", err)
+    }
+    if len(cleaned) != 1 || cleaned[0] != "orphan-ping" {
+        t.Fatalf("hasil CleanupOrphans tidak sesuai: dapat %v, harap [orphan-ping]", cleaned)
+    }
+}

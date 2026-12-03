@@ -1,0 +1,450 @@
+//go:build windows
+
+package core
+
+import (
+    "bytes"
+    "context"
+    "encoding/csv"
+    "errors"
+    "fmt"
+    "io"
+    "os"
+    "os/exec"
+    "path/filepath"
+    "strconv"
+    "strings"
+    "sync"
+    "syscall"
+    "time"
+)
+
+const (
+    // createNoWindowFlag adalah flag Win32 CREATE_NO_WINDOW agar proses CLI
+    // latar belakang tidak memunculkan jendela konsol yang berkedip.
+    createNoWindowFlag uint32 = 0x08000000
+
+    // minKillablePID mencegah aplikasi menghentikan PID sistem inti Windows (0 dan 4).
+    minKillablePID = 5
+
+    defaultStopTimeout   = 5 * time.Second
+    systemCommandTimeout = 5 * time.Second
+)
+
+// ProcessSpec mendefinisikan konfigurasi proses latar belakang yang dikelola.
+type ProcessSpec struct {
+    ID         string
+    BinaryPath string
+    Args       []string
+    WorkDir    string
+    Env        []string
+    LogPath    string
+}
+
+// ProcessInfo adalah ringkasan status proses yang aman dikirim ke UI Wails.
+type ProcessInfo struct {
+    ID        string    `json:"id"`
+    PID       int       `json:"pid"`
+    Running   bool      `json:"running"`
+    StartedAt time.Time `json:"startedAt,omitempty"`
+    LastError string    `json:"lastError,omitempty"`
+}
+
+type managedProcess struct {
+    spec      ProcessSpec
+    cmd       *exec.Cmd
+    logFile   *os.File
+    pid       int
+    running   bool
+    startedAt time.Time
+    done      chan struct{}
+    exitErr   error
+}
+
+// ProcessManager mengatur siklus hidup proses server lokal secara non-blocking
+// dan menyinkronkan PID aktif ke disk.
+type ProcessManager struct {
+    mu        sync.RWMutex
+    pidStore  *PIDStore
+    processes map[string]*managedProcess
+}
+
+// NewProcessManager membuat instance ProcessManager yang terikat ke pidStorePath.
+func NewProcessManager(pidStorePath string) (*ProcessManager, error) {
+    store, err := NewPIDStore(pidStorePath)
+    if err != nil {
+        return nil, err
+    }
+
+    return &ProcessManager{
+        pidStore:  store,
+        processes: make(map[string]*managedProcess),
+    }, nil
+}
+
+// Start menjalankan proses baru di latar belakang tanpa jendela konsol dan
+// langsung kembali begitu proses berhasil dinyalakan.
+func (m *ProcessManager) Start(spec ProcessSpec) (ProcessInfo, error) {
+    if strings.TrimSpace(spec.ID) == "" {
+        return ProcessInfo{}, errors.New("ID proses tidak boleh kosong")
+    }
+    if strings.TrimSpace(spec.BinaryPath) == "" {
+        return ProcessInfo{}, errors.New("path binary proses tidak boleh kosong")
+    }
+
+    resolvedBinary, err := resolveBinaryPath(spec.BinaryPath)
+    if err != nil {
+        return ProcessInfo{}, err
+    }
+
+    m.mu.Lock()
+    if existing, ok := m.processes[spec.ID]; ok && existing.running {
+        pid := existing.pid
+        m.mu.Unlock()
+        return ProcessInfo{}, fmt.Errorf("proses %q masih berjalan dengan PID %d", spec.ID, pid)
+    }
+    m.mu.Unlock()
+
+    logFile, err := openLogFile(spec.LogPath)
+    if err != nil {
+        return ProcessInfo{}, err
+    }
+
+    cmd := newHiddenCommand(context.Background(), resolvedBinary, spec.Args...)
+    if spec.WorkDir != "" {
+        cmd.Dir = spec.WorkDir
+    }
+    if len(spec.Env) > 0 {
+        cmd.Env = append(os.Environ(), spec.Env...)
+    }
+    if logFile != nil {
+        cmd.Stdout = logFile
+        cmd.Stderr = logFile
+    }
+
+    if err := cmd.Start(); err != nil {
+        closeQuietly(logFile)
+        return ProcessInfo{}, fmt.Errorf("gagal menjalankan proses %q: %w", spec.ID, err)
+    }
+
+    startedAt := time.Now().UTC()
+    pid := cmd.Process.Pid
+    proc := &managedProcess{
+        spec:      spec,
+        cmd:       cmd,
+        logFile:   logFile,
+        pid:       pid,
+        running:   true,
+        startedAt: startedAt,
+        done:      make(chan struct{}),
+    }
+
+    record := PIDRecord{
+        ID:             spec.ID,
+        PID:            pid,
+        ExecutableName: filepath.Base(resolvedBinary),
+        StartedAt:      startedAt,
+    }
+    if err := m.pidStore.Set(record); err != nil {
+        _ = KillProcessTree(pid)
+        _ = cmd.Wait()
+        closeQuietly(logFile)
+        return ProcessInfo{}, fmt.Errorf("gagal mencatat PID proses %q: %w", spec.ID, err)
+    }
+
+    m.mu.Lock()
+    m.processes[spec.ID] = proc
+    m.mu.Unlock()
+
+    go m.waitProcess(proc)
+
+    return ProcessInfo{
+        ID:        spec.ID,
+        PID:       pid,
+        Running:   true,
+        StartedAt: startedAt,
+    }, nil
+}
+
+// Stop menghentikan pohon proses berdasarkan ID dan menunggu hingga keluar
+// atau batas waktu timeout tercapai.
+func (m *ProcessManager) Stop(id string, timeout time.Duration) error {
+    if timeout <= 0 {
+        timeout = defaultStopTimeout
+    }
+
+    m.mu.RLock()
+    proc, exists := m.processes[id]
+    var isRunning bool
+    var pid int
+    var done chan struct{}
+    if exists {
+        isRunning = proc.running
+        pid = proc.pid
+        done = proc.done
+    }
+    m.mu.RUnlock()
+
+    if !exists || !isRunning {
+        return m.stopTrackedOrphan(id)
+    }
+
+    killErr := KillProcessTree(pid)
+    if killErr != nil && proc.cmd.Process != nil {
+        killErr = proc.cmd.Process.Kill()
+    }
+
+    select {
+    case <-done:
+        return nil
+    case <-time.After(timeout):
+        if killErr != nil {
+            return fmt.Errorf("gagal menghentikan proses %q (PID %d): %w", id, pid, killErr)
+        }
+        return fmt.Errorf("proses %q (PID %d) melebihi batas waktu berhenti (%s)", id, pid, timeout)
+    }
+}
+
+// StopAll menghentikan seluruh proses aktif yang dikelola saat ini.
+func (m *ProcessManager) StopAll(timeout time.Duration) error {
+    m.mu.RLock()
+    activeIDs := make([]string, 0, len(m.processes))
+    for id, proc := range m.processes {
+        if proc.running {
+            activeIDs = append(activeIDs, id)
+        }
+    }
+    m.mu.RUnlock()
+
+    var errs []error
+    for _, id := range activeIDs {
+        if err := m.Stop(id, timeout); err != nil {
+            errs = append(errs, err)
+        }
+    }
+    return errors.Join(errs...)
+}
+
+// CleanupOrphans membersihkan proses sisa dari sesi lipl sebelumnya yang mati mendadak.
+// Verifikasi nama executable mencegah lipl salah mematikan aplikasi lain jika PID didaur ulang OS.
+func (m *ProcessManager) CleanupOrphans() ([]string, error) {
+    records := m.pidStore.All()
+    cleaned := make([]string, 0)
+    var errs []error
+
+    for _, rec := range records {
+        if m.isManagedRunning(rec.ID) {
+            continue
+        }
+
+        actualName, exists, err := LookupProcessName(rec.PID)
+        if err != nil {
+            errs = append(errs, fmt.Errorf("gagal memeriksa orphan %q (PID %d): %w", rec.ID, rec.PID, err))
+            continue
+        }
+
+        if exists && strings.EqualFold(actualName, rec.ExecutableName) {
+            if err := KillProcessTree(rec.PID); err != nil {
+                errs = append(errs, fmt.Errorf("gagal menghentikan orphan %q (PID %d): %w", rec.ID, rec.PID, err))
+                continue
+            }
+            cleaned = append(cleaned, rec.ID)
+        }
+
+        if err := m.pidStore.DeleteIfPID(rec.ID, rec.PID); err != nil {
+            errs = append(errs, err)
+        }
+    }
+
+    return cleaned, errors.Join(errs...)
+}
+
+// Status mengembalikan status terkini untuk satu ID proses.
+func (m *ProcessManager) Status(id string) ProcessInfo {
+    m.mu.RLock()
+    defer m.mu.RUnlock()
+
+    proc, exists := m.processes[id]
+    if !exists {
+        return ProcessInfo{ID: id, Running: false}
+    }
+
+    return buildProcessInfo(proc)
+}
+
+// List mengembalikan status seluruh proses yang pernah didaftarkan pada sesi ini.
+func (m *ProcessManager) List() []ProcessInfo {
+    m.mu.RLock()
+    defer m.mu.RUnlock()
+
+    list := make([]ProcessInfo, 0, len(m.processes))
+    for _, proc := range m.processes {
+        list = append(list, buildProcessInfo(proc))
+    }
+    return list
+}
+
+// LookupProcessName mencari nama file executable dari sebuah PID aktif di Windows.
+func LookupProcessName(pid int) (string, bool, error) {
+    if pid <= 0 {
+        return "", false, nil
+    }
+
+    ctx, cancel := context.WithTimeout(context.Background(), systemCommandTimeout)
+    defer cancel()
+
+    filter := fmt.Sprintf("PID eq %d", pid)
+    cmd := newHiddenCommand(ctx, "tasklist", "/FI", filter, "/FO", "CSV", "/NH")
+    output, err := cmd.Output()
+    if err != nil {
+        return "", false, fmt.Errorf("gagal menjalankan tasklist untuk PID %d: %w", pid, err)
+    }
+
+    targetPID := strconv.Itoa(pid)
+    reader := csv.NewReader(bytes.NewReader(output))
+    reader.FieldsPerRecord = -1
+
+    for {
+        record, readErr := reader.Read()
+        if errors.Is(readErr, io.EOF) {
+            break
+        }
+        if readErr != nil || len(record) < 2 {
+            continue
+        }
+
+        if strings.TrimSpace(record[1]) == targetPID {
+            return strings.TrimSpace(record[0]), true, nil
+        }
+    }
+
+    return "", false, nil
+}
+
+// KillProcessTree menghentikan proses beserta seluruh child process di Windows.
+func KillProcessTree(pid int) error {
+    if pid < minKillablePID {
+        return fmt.Errorf("menolak menghentikan PID sistem kritis Windows: %d", pid)
+    }
+
+    ctx, cancel := context.WithTimeout(context.Background(), systemCommandTimeout)
+    defer cancel()
+
+    cmd := newHiddenCommand(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
+    output, err := cmd.CombinedOutput()
+    if err == nil {
+        return nil
+    }
+
+    _, stillAlive, lookupErr := LookupProcessName(pid)
+    if lookupErr == nil && !stillAlive {
+        return nil
+    }
+
+    detail := strings.TrimSpace(string(output))
+    return fmt.Errorf("taskkill gagal untuk PID %d (%s): %w", pid, detail, err)
+}
+
+func newHiddenCommand(ctx context.Context, binary string, args ...string) *exec.Cmd {
+    cmd := exec.CommandContext(ctx, binary, args...)
+    cmd.SysProcAttr = &syscall.SysProcAttr{
+        HideWindow:    true,
+        CreationFlags: createNoWindowFlag,
+    }
+    return cmd
+}
+
+func (m *ProcessManager) waitProcess(proc *managedProcess) {
+    exitErr := proc.cmd.Wait()
+    closeQuietly(proc.logFile)
+
+    m.mu.Lock()
+    proc.running = false
+    proc.exitErr = exitErr
+    close(proc.done)
+    m.mu.Unlock()
+
+    _ = m.pidStore.DeleteIfPID(proc.spec.ID, proc.pid)
+}
+
+func (m *ProcessManager) isManagedRunning(id string) bool {
+    m.mu.RLock()
+    defer m.mu.RUnlock()
+
+    proc, exists := m.processes[id]
+    return exists && proc.running
+}
+
+func (m *ProcessManager) stopTrackedOrphan(id string) error {
+    rec, exists := m.pidStore.Get(id)
+    if !exists {
+        return nil
+    }
+
+    actualName, alive, err := LookupProcessName(rec.PID)
+    if err != nil {
+        return err
+    }
+
+    if alive && strings.EqualFold(actualName, rec.ExecutableName) {
+        if err := KillProcessTree(rec.PID); err != nil {
+            return err
+        }
+    }
+
+    return m.pidStore.DeleteIfPID(rec.ID, rec.PID)
+}
+
+func buildProcessInfo(proc *managedProcess) ProcessInfo {
+    info := ProcessInfo{
+        ID:        proc.spec.ID,
+        PID:       proc.pid,
+        Running:   proc.running,
+        StartedAt: proc.startedAt,
+    }
+    if proc.exitErr != nil && !proc.running {
+        info.LastError = proc.exitErr.Error()
+    }
+    return info
+}
+
+func resolveBinaryPath(binaryPath string) (string, error) {
+    if filepath.IsAbs(binaryPath) || strings.ContainsAny(binaryPath, `\/`) {
+        info, err := os.Stat(binaryPath)
+        if err != nil {
+            return "", fmt.Errorf("binary tidak ditemukan di %s: %w", binaryPath, err)
+        }
+        if info.IsDir() {
+            return "", fmt.Errorf("path binary %s mengarah ke direktori, bukan file", binaryPath)
+        }
+        return binaryPath, nil
+    }
+
+    resolved, err := exec.LookPath(binaryPath)
+    if err != nil {
+        return "", fmt.Errorf("binary %q tidak ditemukan di PATH: %w", binaryPath, err)
+    }
+    return resolved, nil
+}
+
+func openLogFile(logPath string) (*os.File, error) {
+    if strings.TrimSpace(logPath) == "" {
+        return nil, nil
+    }
+
+    if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+        return nil, fmt.Errorf("gagal membuat folder log %s: %w", logPath, err)
+    }
+
+    file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+    if err != nil {
+        return nil, fmt.Errorf("gagal membuka file log %s: %w", logPath, err)
+    }
+    return file, nil
+}
+
+func closeQuietly(file *os.File) {
+    if file != nil {
+        _ = file.Close()
+    }
+}
