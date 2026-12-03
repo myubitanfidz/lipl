@@ -1,0 +1,188 @@
+//go:build windows
+
+package sys
+
+import (
+    "os"
+    "path/filepath"
+    "strings"
+    "testing"
+)
+
+func TestMergePathEntriesPreservesUserPathsAndPrunesManaged(t *testing.T) {
+    managedRoot := `D:\lipl\runtime\bin`
+    existing := strings.Join([]string{
+        `C:\Users\User\go\bin`,
+        `D:\lipl\runtime\bin\php\php-8.2`,
+        `C:\Program Files\Git\cmd`,
+        `%USERPROFILE%\AppData\Local\Programs\Python`,
+    }, ";")
+
+    desired := []string{
+        `D:\lipl\runtime\bin\php\current`,
+        `D:\lipl\runtime\bin\mysql\bin`,
+        `D:\lipl\runtime\bin\php\current\`, // Duplikat dengan trailing slash harus dibersihkan
+    }
+
+    merged, changed := MergePathEntries(existing, desired, managedRoot)
+    if !changed {
+        t.Fatalf("MergePathEntries seharusnya menandai adanya perubahan")
+    }
+
+    parts := strings.Split(merged, ";")
+    expectedOrder := []string{
+        `D:\lipl\runtime\bin\php\current`,
+        `D:\lipl\runtime\bin\mysql\bin`,
+        `C:\Users\User\go\bin`,
+        `C:\Program Files\Git\cmd`,
+        `%USERPROFILE%\AppData\Local\Programs\Python`,
+    }
+
+    if len(parts) != len(expectedOrder) {
+        t.Fatalf("jumlah entri PATH tidak sesuai: dapat %v, harap %v", parts, expectedOrder)
+    }
+    for i := range expectedOrder {
+        if parts[i] != expectedOrder[i] {
+            t.Fatalf("entri indeks %d tidak cocok: dapat %q, harap %q", i, parts[i], expectedOrder[i])
+        }
+    }
+
+    // Memanggil ulang dengan hasil yang sama harus idempoten (changed == false).
+    _, secondChanged := MergePathEntries(merged, desired, managedRoot)
+    if secondChanged {
+        t.Fatalf("MergePathEntries seharusnya idempoten saat tidak ada perubahan")
+    }
+}
+
+func TestPHPVersionDiscoveryAndJunctionSwitch(t *testing.T) {
+    // Gunakan folder dengan spasi untuk memastikan mklink /J aman pada path berspasi.
+    phpBase := filepath.Join(t.TempDir(), "my runtime", "bin", "php")
+    php82 := filepath.Join(phpBase, "php-8.2")
+    php83 := filepath.Join(phpBase, "php-8.3")
+
+    for _, dir := range []string{php82, php83} {
+        if err := os.MkdirAll(dir, 0o755); err != nil {
+            t.Fatalf("gagal membuat folder PHP uji: %v", err)
+        }
+        if err := os.WriteFile(filepath.Join(dir, "php-cgi.exe"), []byte("stub"), 0o644); err != nil {
+            t.Fatalf("gagal membuat stub php-cgi.exe: %v", err)
+        }
+        if err := os.WriteFile(filepath.Join(dir, "marker.txt"), []byte(filepath.Base(dir)), 0o644); err != nil {
+            t.Fatalf("gagal membuat marker.txt: %v", err)
+        }
+    }
+
+    if _, err := SwitchPHPVersion(phpBase, "php-8.2"); err != nil {
+        t.Fatalf("SwitchPHPVersion ke php-8.2 gagal: %v", err)
+    }
+
+    marker82, err := os.ReadFile(filepath.Join(phpBase, "current", "marker.txt"))
+    if err != nil || string(marker82) != "php-8.2" {
+        t.Fatalf("junction current tidak menunjuk ke php-8.2: %q (%v)", string(marker82), err)
+    }
+
+    // Pindah ke php-8.3 dan pastikan file di php-8.2 tetap utuh (tidak terhapus saat junction diganti).
+    if _, err := SwitchPHPVersion(phpBase, "php-8.3"); err != nil {
+        t.Fatalf("SwitchPHPVersion ke php-8.3 gagal: %v", err)
+    }
+
+    if !fileExists(filepath.Join(php82, "marker.txt")) {
+        t.Fatalf("file di dalam target php-8.2 ikut terhapus saat junction diganti")
+    }
+
+    versions, err := ListPHPVersions(phpBase)
+    if err != nil {
+        t.Fatalf("ListPHPVersions gagal: %v", err)
+    }
+    if len(versions) != 2 {
+        t.Fatalf("jumlah versi terdeteksi seharusnya 2, dapat %d", len(versions))
+    }
+    if versions[0].Name != "php-8.3" || !versions[0].Active {
+        t.Fatalf("php-8.3 seharusnya berada paling atas dan berstatus Active: %+v", versions)
+    }
+    if versions[1].Name != "php-8.2" || versions[1].Active {
+        t.Fatalf("php-8.2 seharusnya berstatus tidak aktif: %+v", versions)
+    }
+}
+
+func TestPHPIniParseAndToggleExtensions(t *testing.T) {
+    phpDir := t.TempDir()
+    extDir := filepath.Join(phpDir, "ext")
+    if err := os.MkdirAll(extDir, 0o755); err != nil {
+        t.Fatalf("gagal membuat folder ext: %v", err)
+    }
+    for _, dll := range []string{"php_pdo_mysql.dll", "php_openssl.dll", "php_intl.dll"} {
+        if err := os.WriteFile(filepath.Join(extDir, dll), []byte("dll"), 0o644); err != nil {
+            t.Fatalf("gagal membuat stub %s: %v", dll, err)
+        }
+    }
+
+    iniPath := filepath.Join(phpDir, "php.ini")
+    sampleIni := strings.Join([]string{
+        "[PHP]",
+        "; Directory in which the loadable extensions reside.",
+        ";extension_dir = \"./\"",
+        "; On windows:",
+        ";extension_dir = \"ext\"",
+        "",
+        ";extension=curl",
+        "extension=openssl",
+        ";extension=pdo_mysql",
+        ";extension=msql.so",
+        ";zend_extension=opcache",
+    }, "\r\n") + "\r\n"
+
+    if err := os.WriteFile(iniPath, []byte(sampleIni), 0o644); err != nil {
+        t.Fatalf("gagal menulis php.ini uji: %v", err)
+    }
+
+    if err := SetPHPExtension(iniPath, "pdo_mysql", true); err != nil {
+        t.Fatalf("gagal mengaktifkan pdo_mysql: %v", err)
+    }
+    if err := SetPHPExtension(iniPath, "openssl", false); err != nil {
+        t.Fatalf("gagal menonaktifkan openssl: %v", err)
+    }
+    if err := SetPHPExtension(iniPath, "intl", true); err != nil {
+        t.Fatalf("gagal menambah ekstensi intl: %v", err)
+    }
+
+    updatedRaw, err := os.ReadFile(iniPath)
+    if err != nil {
+        t.Fatalf("gagal membaca ulang php.ini: %v", err)
+    }
+    updated := string(updatedRaw)
+
+    for _, mustExist := range []string{
+        `extension_dir = "ext"`,
+        "extension=pdo_mysql",
+        ";extension=openssl",
+        "extension=intl",
+    } {
+        if !strings.Contains(updated, mustExist) {
+            t.Fatalf("php.ini tidak memuat %q:\n%s", mustExist, updated)
+        }
+    }
+
+    parsed, err := ParsePHPExtensions(iniPath, phpDir)
+    if err != nil {
+        t.Fatalf("ParsePHPExtensions gagal: %v", err)
+    }
+
+    statusByName := make(map[string]PHPExtension)
+    for _, ext := range parsed {
+        statusByName[ext.Name] = ext
+    }
+
+    if !statusByName["pdo_mysql"].Enabled || !statusByName["pdo_mysql"].Available {
+        t.Fatalf("pdo_mysql seharusnya Enabled dan Available: %+v", statusByName["pdo_mysql"])
+    }
+    if statusByName["openssl"].Enabled {
+        t.Fatalf("openssl seharusnya tidak aktif setelah dimatikan: %+v", statusByName["openssl"])
+    }
+    if !statusByName["intl"].Enabled || !statusByName["intl"].Available {
+        t.Fatalf("intl seharusnya Enabled dan Available: %+v", statusByName["intl"])
+    }
+    if _, hasUnixSo := statusByName["msql"]; hasUnixSo {
+        t.Fatalf("contoh Unix msql.so seharusnya diabaikan di Windows")
+    }
+}
