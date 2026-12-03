@@ -1,0 +1,531 @@
+//go:build windows
+
+package main
+
+import (
+    "context"
+    "errors"
+    "fmt"
+    "os"
+    "os/exec"
+    "path/filepath"
+    "strings"
+    "time"
+
+    wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
+
+    "lipl/internal/config"
+    "lipl/internal/core"
+    "lipl/internal/drivers"
+    "lipl/internal/sys"
+    "lipl/internal/vhost"
+)
+
+// ProjectSyncResult dikembalikan setiap kali daftar proyek berubah agar UI tahu
+// apakah file hosts dan reload Nginx berhasil atau ada catatan peringatan.
+type ProjectSyncResult struct {
+    Project      *vhost.Project  `json:"project,omitempty"`
+    Projects     []vhost.Project `json:"projects"`
+    HostsSynced  bool            `json:"hostsSynced"`
+    NginxReload  bool            `json:"nginxReloaded"`
+    Warning      string          `json:"warning,omitempty"`
+}
+
+// DatabaseOverview menyediakan informasi koneksi MySQL dan ketersediaan Adminer.
+type DatabaseOverview struct {
+    MySQL            drivers.ServiceStatus `json:"mysql"`
+    Host             string                `json:"host"`
+    Port             int                   `json:"port"`
+    DefaultUser      string                `json:"defaultUser"`
+    DataDir          string                `json:"dataDir"`
+    AdminerAvailable bool                  `json:"adminerAvailable"`
+    AdminerPath      string                `json:"adminerPath"`
+}
+
+// ModuleCard menampilkan modul inti maupun modul opsional masa depan (PostgreSQL, Apache).
+type ModuleCard struct {
+    ID          string `json:"id"`
+    Name        string `json:"name"`
+    Category    string `json:"category"`
+    Installed   bool   `json:"installed"`
+    Active      bool   `json:"active"`
+    ComingSoon  bool   `json:"comingSoon"`
+    Description string `json:"description"`
+    BinaryPath  string `json:"binaryPath"`
+}
+
+// ModulesState merangkum daftar versi PHP, ekstensi php.ini, dan katalog modul server.
+type ModulesState struct {
+    ActivePHPVersion string             `json:"activePhpVersion"`
+    PHPIniPath       string             `json:"phpIniPath"`
+    PHPVersions      []sys.PHPVersion   `json:"phpVersions"`
+    PHPExtensions    []sys.PHPExtension `json:"phpExtensions"`
+    Modules          []ModuleCard       `json:"modules"`
+}
+
+// LogSource mendefinisikan satu tab sumber log pada halaman Log & Port.
+type LogSource struct {
+    ID    string `json:"id"`
+    Label string `json:"label"`
+    Path  string `json:"path"`
+}
+
+// LogContent membawa isi ekor log yang ditampilkan pada Live Log Viewer.
+type LogContent struct {
+    SourceID string   `json:"sourceId"`
+    Path     string   `json:"path"`
+    Lines    []string `json:"lines"`
+}
+
+// ListProjects mengembalikan seluruh proyek yang terdaftar lintas folder/drive.
+func (a *App) ListProjects() ([]vhost.Project, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return nil, a.initErr
+    }
+    return a.registry.List(), nil
+}
+
+// PickFolderDialog membuka dialog pemilih folder native Windows.
+func (a *App) PickFolderDialog(title string) (string, error) {
+    if err := a.ensureWailsContext(); err != nil {
+        return "", err
+    }
+    if strings.TrimSpace(title) == "" {
+        title = "Pilih Folder Proyek"
+    }
+
+    return wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+        Title: title,
+    })
+}
+
+// AddProject mendaftarkan folder proyek baru, mencetak vhost Nginx, reload Nginx bila aktif,
+// lalu mencoba memperbarui file hosts Windows.
+func (a *App) AddProject(rootPath string, customDomain string) (ProjectSyncResult, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return ProjectSyncResult{}, a.initErr
+    }
+
+    project, err := a.registry.Add(rootPath, customDomain)
+    if err != nil {
+        return ProjectSyncResult{}, err
+    }
+
+    result := a.syncVHostsAndHostsLocked()
+    result.Project = &project
+    return result, nil
+}
+
+// RelocateProject memindahkan jalur folder proyek yang sudah terdaftar ke lokasi/drive baru.
+func (a *App) RelocateProject(id string, newRootPath string) (ProjectSyncResult, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return ProjectSyncResult{}, a.initErr
+    }
+
+    project, err := a.registry.Relocate(id, newRootPath)
+    if err != nil {
+        return ProjectSyncResult{}, err
+    }
+
+    result := a.syncVHostsAndHostsLocked()
+    result.Project = &project
+    return result, nil
+}
+
+// RemoveProject menghapus proyek dari Registry, membersihkan vhost auto, dan menyinkronkan hosts.
+func (a *App) RemoveProject(id string) (ProjectSyncResult, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return ProjectSyncResult{}, a.initErr
+    }
+
+    removed, err := a.registry.Remove(id)
+    if err != nil {
+        return ProjectSyncResult{}, err
+    }
+
+    result := a.syncVHostsAndHostsLocked()
+    result.Project = &removed
+    return result, nil
+}
+
+// SyncAllVHostsAndHosts menyinkronkan ulang seluruh konfigurasi vhost Nginx dan file hosts.
+func (a *App) SyncAllVHostsAndHosts() (ProjectSyncResult, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return ProjectSyncResult{}, a.initErr
+    }
+    return a.syncVHostsAndHostsLocked(), nil
+}
+
+// OpenProjectInBrowser membuka domain proyek di browser default Windows.
+func (a *App) OpenProjectInBrowser(domain string) error {
+    if err := vhost.ValidateDomain(domain); err != nil {
+        return err
+    }
+
+    a.mu.Lock()
+    httpPort := a.cfg.Ports.HTTP
+    ctx := a.ctx
+    a.mu.Unlock()
+
+    url := fmt.Sprintf("http://%s", domain)
+    if httpPort != 80 && httpPort > 0 {
+        url = fmt.Sprintf("http://%s:%d", domain, httpPort)
+    }
+
+    if ctx != nil {
+        wailsRuntime.BrowserOpenURL(ctx, url)
+        return nil
+    }
+    return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+}
+
+// OpenFolderInExplorer membuka folder tertentu di Windows Explorer.
+func (a *App) OpenFolderInExplorer(targetPath string) error {
+    if strings.TrimSpace(targetPath) == "" {
+        return errors.New("path folder tidak boleh kosong")
+    }
+
+    absPath, err := filepath.Abs(targetPath)
+    if err != nil {
+        return err
+    }
+    if _, err := os.Stat(absPath); err != nil {
+        return fmt.Errorf("folder %s tidak ditemukan: %w", absPath, err)
+    }
+
+    return exec.Command("explorer.exe", absPath).Start()
+}
+
+// OpenRuntimeFolder membuka direktori runtime/ utama di Windows Explorer.
+func (a *App) OpenRuntimeFolder() error {
+    a.mu.Lock()
+    root := a.paths.Root
+    a.mu.Unlock()
+    return a.OpenFolderInExplorer(root)
+}
+
+// OpenTerminal meluncurkan Windows Terminal (atau PowerShell) dengan PHP & MySQL aktif
+// disuntikkan ke urutan terdepan PATH khusus sesi terminal tersebut.
+func (a *App) OpenTerminal() error {
+    a.mu.Lock()
+    phpDir := a.paths.PHPCurrentDir()
+    mysqlBinDir := filepath.Join(a.paths.MySQLDir(), "bin")
+    workDir := a.paths.Root
+    a.mu.Unlock()
+
+    sessionPath := strings.Join([]string{phpDir, mysqlBinDir, os.Getenv("PATH")}, ";")
+    env := append(os.Environ(), "PATH="+sessionPath)
+
+    var cmd *exec.Cmd
+    if wtPath, err := exec.LookPath("wt.exe"); err == nil {
+        cmd = exec.Command(wtPath, "-d", workDir)
+    } else {
+        cmd = exec.Command("cmd.exe", "/C", "start", "powershell.exe", "-NoExit")
+        cmd.Dir = workDir
+    }
+    cmd.Env = env
+    return cmd.Start()
+}
+
+// GetDatabaseInfo mengembalikan ringkasan layanan MySQL dan ketersediaan Adminer.
+func (a *App) GetDatabaseInfo() (DatabaseOverview, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return DatabaseOverview{}, a.initErr
+    }
+
+    adminerPath := filepath.Join(a.paths.BinDir, "adminer", "adminer.php")
+    _, statErr := os.Stat(adminerPath)
+
+    return DatabaseOverview{
+        MySQL:            a.mysql.Status(),
+        Host:             "127.0.0.1",
+        Port:             a.cfg.Ports.MySQL,
+        DefaultUser:      "root",
+        DataDir:          a.paths.MySQLDataDir(),
+        AdminerAvailable: statErr == nil,
+        AdminerPath:      adminerPath,
+    }, nil
+}
+
+// GetModulesState membaca versi PHP, daftar ekstensi php.ini, serta kartu modul server.
+func (a *App) GetModulesState() (ModulesState, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return ModulesState{}, a.initErr
+    }
+
+    versions, err := sys.ListPHPVersions(a.paths.PHPDir())
+    if err != nil {
+        return ModulesState{}, err
+    }
+
+    activeVersion := a.cfg.ActivePHPVersion
+    for _, v := range versions {
+        if v.Active {
+            activeVersion = v.Name
+            break
+        }
+    }
+
+    iniPath := filepath.Join(a.paths.PHPCurrentDir(), "php.ini")
+    extensions := make([]sys.PHPExtension, 0)
+    if _, statErr := os.Stat(iniPath); statErr == nil {
+        if parsed, parseErr := sys.ParsePHPExtensions(iniPath, a.paths.PHPCurrentDir()); parseErr == nil {
+            extensions = parsed
+        }
+    }
+
+    nginxSt := a.nginx.Status()
+    phpSt := a.php.Status()
+    mysqlSt := a.mysql.Status()
+
+    modules := []ModuleCard{
+        {
+            ID:          "nginx",
+            Name:        "Nginx",
+            Category:    "Web Server",
+            Installed:   nginxSt.Installed,
+            Active:      nginxSt.Running,
+            Description: "Web server utama berkinerja ringan dengan auto virtual host .test.",
+            BinaryPath:  a.paths.NginxBinary(),
+        },
+        {
+            ID:          "php",
+            Name:        "PHP FastCGI Pool",
+            Category:    "Runtime",
+            Installed:   phpSt.Installed,
+            Active:      phpSt.Running,
+            Description: "Pool 4 worker php-cgi.exe anti macet dengan Directory Junction switcher.",
+            BinaryPath:  a.paths.PHPCurrentDir(),
+        },
+        {
+            ID:          "mysql",
+            Name:        "MySQL Server",
+            Category:    "Database",
+            Installed:   mysqlSt.Installed,
+            Active:      mysqlSt.Running,
+            Description: "Database relasional utama dengan inisialisasi otomatis dan graceful stop.",
+            BinaryPath:  a.paths.MySQLBinary(),
+        },
+        {
+            ID:          "postgresql",
+            Name:        "PostgreSQL",
+            Category:    "Database",
+            Installed:   false,
+            Active:      false,
+            ComingSoon:  true,
+            Description: "Modul opsional yang siap diaktifkan nanti tanpa merombak arsitektur inti.",
+            BinaryPath:  filepath.Join(a.paths.BinDir, "postgresql"),
+        },
+        {
+            ID:          "apache",
+            Name:        "Apache HTTP Server",
+            Category:    "Web Server",
+            Installed:   false,
+            Active:      false,
+            ComingSoon:  true,
+            Description: "Modul web server cadangan khusus proyek yang bergantung pada file .htaccess.",
+            BinaryPath:  filepath.Join(a.paths.BinDir, "apache"),
+        },
+    }
+
+    return ModulesState{
+        ActivePHPVersion: activeVersion,
+        PHPIniPath:       iniPath,
+        PHPVersions:      versions,
+        PHPExtensions:    extensions,
+        Modules:          modules,
+    }, nil
+}
+
+// SwitchPHPVersion memindahkan junction bin/php/current dan merestart worker PHP bila sedang aktif.
+func (a *App) SwitchPHPVersion(versionName string) error {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return a.initErr
+    }
+
+    wasRunning := a.php.Status().Running
+    if wasRunning {
+        if err := a.php.Stop(); err != nil {
+            return fmt.Errorf("gagal menghentikan worker PHP sebelum berpindah versi: %w", err)
+        }
+    }
+
+    if _, err := sys.SwitchPHPVersion(a.paths.PHPDir(), versionName); err != nil {
+        return err
+    }
+
+    if err := a.php.InitIfNeeded(); err != nil {
+        return err
+    }
+
+    a.cfg.ActivePHPVersion = versionName
+    cfgPath := filepath.Join(a.paths.Root, "config", "app.json")
+    if err := config.Save(cfgPath, a.cfg); err != nil {
+        return err
+    }
+
+    if wasRunning {
+        return a.php.Start()
+    }
+    return nil
+}
+
+// TogglePHPExtension mengaktifkan atau menonaktifkan ekstensi pada php.ini versi aktif.
+func (a *App) TogglePHPExtension(extName string, enabled bool) error {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return a.initErr
+    }
+
+    if err := a.php.InitIfNeeded(); err != nil {
+        return err
+    }
+
+    iniPath := filepath.Join(a.paths.PHPCurrentDir(), "php.ini")
+    if err := sys.SetPHPExtension(iniPath, extName, enabled); err != nil {
+        return err
+    }
+
+    if a.php.Status().Running {
+        return a.php.Reload()
+    }
+    return nil
+}
+
+// GetLogSources mengembalikan daftar file log utama yang dapat dipantau di UI.
+func (a *App) GetLogSources() []LogSource {
+    a.mu.Lock()
+    logsDir := a.paths.LogsDir
+    a.mu.Unlock()
+
+    return []LogSource{
+        {ID: "nginx-error", Label: "Nginx Error", Path: filepath.Join(logsDir, "nginx-error.log")},
+        {ID: "nginx-access", Label: "Nginx Access", Path: filepath.Join(logsDir, "nginx-access.log")},
+        {ID: "php-cgi", Label: "PHP-CGI", Path: filepath.Join(logsDir, "php-cgi.log")},
+        {ID: "mysql-error", Label: "MySQL Error", Path: filepath.Join(logsDir, "mysql-error.log")},
+    }
+}
+
+// ReadLog membaca ekor log terbaru untuk sourceID tertentu.
+func (a *App) ReadLog(sourceID string, maxLines int) (LogContent, error) {
+    source, ok := a.findLogSource(sourceID)
+    if !ok {
+        return LogContent{}, fmt.Errorf("sumber log %q tidak ditemukan", sourceID)
+    }
+
+    lines, err := core.ReadLogTail(source.Path, maxLines)
+    if err != nil {
+        return LogContent{}, err
+    }
+
+    return LogContent{
+        SourceID: source.ID,
+        Path:     source.Path,
+        Lines:    lines,
+    }, nil
+}
+
+// ClearLog mengosongkan isi file log untuk sourceID tertentu.
+func (a *App) ClearLog(sourceID string) error {
+    source, ok := a.findLogSource(sourceID)
+    if !ok {
+        return fmt.Errorf("sumber log %q tidak ditemukan", sourceID)
+    }
+    return core.ClearLogFile(source.Path)
+}
+
+// InspectCorePorts memeriksa status port TCP inti (HTTP, HTTPS, MySQL, dan pool PHP).
+func (a *App) InspectCorePorts() ([]core.PortStatus, error) {
+    a.mu.Lock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.mu.Unlock()
+        return nil, err
+    }
+    ports := []int{a.cfg.Ports.HTTP, a.cfg.Ports.HTTPS, a.cfg.Ports.MySQL}
+    ports = append(ports, a.php.WorkerPorts()...)
+    a.mu.Unlock()
+
+    return core.InspectPorts(ports)
+}
+
+// FreeConflictingPort menghentikan proses non-sistem yang sedang menduduki port target.
+func (a *App) FreeConflictingPort(port int) error {
+    return core.FreePort(port)
+}
+
+func (a *App) syncVHostsAndHostsLocked() ProjectSyncResult {
+    projects := a.registry.List()
+    warnings := make([]string, 0)
+    reloaded := false
+    hostsSynced := false
+
+    if err := a.vhostGen.SyncAll(projects); err != nil {
+        warnings = append(warnings, fmt.Sprintf("Generator vhost Nginx gagal: %v", err))
+    } else if a.nginx.Status().Running {
+        if err := a.nginx.Reload(); err != nil {
+            warnings = append(warnings, fmt.Sprintf("Reload Nginx gagal: %v", err))
+        } else {
+            reloaded = true
+        }
+    }
+
+    helperPath := a.findHostsHelperPath()
+    if helperPath == "" {
+        warnings = append(warnings, "lipl-hosts.exe belum tersedia; vhost Nginx tersimpan namun file hosts belum diperbarui")
+    } else {
+        ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+        err := vhost.RunHostsHelperElevated(ctx, helperPath, a.paths.TmpDir, a.registry.Domains())
+        cancel()
+
+        if err == nil {
+            hostsSynced = true
+        } else if errors.Is(err, vhost.ErrUACCancelled) {
+            warnings = append(warnings, "Elevasi UAC dibatalkan; klik Sinkronkan Hosts nanti untuk memperbarui domain")
+        } else {
+            warnings = append(warnings, fmt.Sprintf("Sinkronisasi file hosts gagal: %v", err))
+        }
+    }
+
+    return ProjectSyncResult{
+        Projects:    projects,
+        HostsSynced: hostsSynced,
+        NginxReload: reloaded,
+        Warning:     strings.Join(warnings, " | "),
+    }
+}
+
+func (a *App) findLogSource(sourceID string) (LogSource, bool) {
+    for _, src := range a.GetLogSources() {
+        if src.ID == sourceID {
+            return src, true
+        }
+    }
+    return LogSource{}, false
+}

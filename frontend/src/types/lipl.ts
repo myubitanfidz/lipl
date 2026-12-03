@@ -1,0 +1,145 @@
+export type NavPage = "home" | "projects" | "database" | "modules" | "logs";
+
+export interface PortsConfig {
+  http: number;
+  https: number;
+  mysql: number;
+  phpCgiBase: number;
+}
+
+export interface AppConfig {
+  version: string;
+  firstRunCompleted: boolean;
+  activeWebServer: string;
+  activePhpVersion: string;
+  ports: PortsConfig;
+  phpPoolWorkers: number;
+  syncUserPath: boolean;
+  minimizeToTray: boolean;
+}
+
+export interface ServiceStatus {
+  id: string;
+  name: string;
+  installed: boolean;
+  running: boolean;
+  port: number;
+  pids: number[];
+  lastError?: string;
+}
+
+export interface DashboardState {
+  runtimeRoot: string;
+  config: AppConfig;
+  services: ServiceStatus[];
+  projectCount: number;
+  missingBinaries: string[];
+  helperAvailable: boolean;
+  ready: boolean;
+}
+
+export interface ActionResult {
+  success: boolean;
+  message: string;
+  warnings?: string[];
+}
+
+export interface SetupStepResult {
+  key: string;
+  title: string;
+  status: string;
+  message: string;
+}
+
+export interface SetupReport {
+  ready: boolean;
+  config: AppConfig;
+  missingBinaries: string[];
+  steps: SetupStepResult[];
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  domain: string;
+  rootPath: string;
+  documentRoot: string;
+  framework: string;
+  sslEnabled: boolean;
+  autoManaged: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectSyncResult {
+  project?: Project;
+  projects: Project[];
+  hostsSynced: boolean;
+  nginxReloaded: boolean;
+  warning?: string;
+}
+
+export interface DatabaseOverview {
+  mysql: ServiceStatus;
+  host: string;
+  port: number;
+  defaultUser: string;
+  dataDir: string;
+  adminerAvailable: boolean;
+  adminerPath: string;
+}
+
+export interface PHPVersion {
+  name: string;
+  path: string;
+  hasCgi: boolean;
+  hasCli: boolean;
+  active: boolean;
+}
+
+export interface PHPExtension {
+  name: string;
+  enabled: boolean;
+  zend: boolean;
+  available: boolean;
+  lineNumber?: number;
+}
+
+export interface ModuleCard {
+  id: string;
+  name: string;
+  category: string;
+  installed: boolean;
+  active: boolean;
+  comingSoon: boolean;
+  description: string;
+  binaryPath: string;
+}
+
+export interface ModulesState {
+  activePhpVersion: string;
+  phpIniPath: string;
+  phpVersions: PHPVersion[];
+  phpExtensions: PHPExtension[];
+  modules: ModuleCard[];
+}
+
+export interface LogSource {
+  id: string;
+  label: string;
+  path: string;
+}
+
+export interface LogContent {
+  sourceId: string;
+  path: string;
+  lines: string[];
+}
+
+export interface PortStatus {
+  port: number;
+  inUse: boolean;
+  pid?: number;
+  processName?: string;
+  localAddr?: string;
+}

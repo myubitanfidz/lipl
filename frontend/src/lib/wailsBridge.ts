@@ -1,0 +1,127 @@
+import type {
+  ActionResult,
+  DashboardState,
+  DatabaseOverview,
+  LogContent,
+  LogSource,
+  ModulesState,
+  PortStatus,
+  Project,
+  ProjectSyncResult,
+  SetupReport,
+} from "../types/lipl";
+
+interface WailsAppBindings {
+  GetDashboardState(): Promise<DashboardState>;
+  RunFirstTimeSetup(): Promise<SetupReport>;
+  StartAllServices(): Promise<ActionResult>;
+  StopAllServices(): Promise<ActionResult>;
+  StartService(serviceId: string): Promise<void>;
+  StopService(serviceId: string): Promise<void>;
+  ReloadService(serviceId: string): Promise<void>;
+  ListProjects(): Promise<Project[]>;
+  PickFolderDialog(title: string): Promise<string>;
+  AddProject(rootPath: string, customDomain: string): Promise<ProjectSyncResult>;
+  RelocateProject(id: string, newRootPath: string): Promise<ProjectSyncResult>;
+  RemoveProject(id: string): Promise<ProjectSyncResult>;
+  SyncAllVHostsAndHosts(): Promise<ProjectSyncResult>;
+  OpenProjectInBrowser(domain: string): Promise<void>;
+  OpenFolderInExplorer(path: string): Promise<void>;
+  OpenRuntimeFolder(): Promise<void>;
+  OpenTerminal(): Promise<void>;
+  GetDatabaseInfo(): Promise<DatabaseOverview>;
+  GetModulesState(): Promise<ModulesState>;
+  SwitchPHPVersion(versionName: string): Promise<void>;
+  TogglePHPExtension(extName: string, enabled: boolean): Promise<void>;
+  GetLogSources(): Promise<LogSource[]>;
+  ReadLog(sourceId: string, maxLines: number): Promise<LogContent>;
+  ClearLog(sourceId: string): Promise<void>;
+  InspectCorePorts(): Promise<PortStatus[]>;
+  FreeConflictingPort(port: number): Promise<void>;
+}
+
+interface WailsRuntime {
+  EventsOnMultiple?: (
+    eventName: string,
+    callback: (...args: unknown[]) => void,
+    maxCallbacks: number
+  ) => () => void;
+  EventsOn?: (eventName: string, callback: (...args: unknown[]) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    go?: {
+      main?: {
+        App?: WailsAppBindings;
+      };
+    };
+    runtime?: WailsRuntime;
+  }
+}
+
+function getApp(): WailsAppBindings {
+  const app = window.go?.main?.App;
+  if (!app) {
+    throw new Error("Binding backend Wails tidak tersedia. Jalankan aplikasi lewat wails dev atau lipl.exe.");
+  }
+  return app;
+}
+
+export const liplApi: WailsAppBindings = {
+  GetDashboardState: () => getApp().GetDashboardState(),
+  RunFirstTimeSetup: () => getApp().RunFirstTimeSetup(),
+  StartAllServices: () => getApp().StartAllServices(),
+  StopAllServices: () => getApp().StopAllServices(),
+  StartService: (id) => getApp().StartService(id),
+  StopService: (id) => getApp().StopService(id),
+  ReloadService: (id) => getApp().ReloadService(id),
+  ListProjects: () => getApp().ListProjects(),
+  PickFolderDialog: (title) => getApp().PickFolderDialog(title),
+  AddProject: (rootPath, customDomain) => getApp().AddProject(rootPath, customDomain),
+  RelocateProject: (id, newRootPath) => getApp().RelocateProject(id, newRootPath),
+  RemoveProject: (id) => getApp().RemoveProject(id),
+  SyncAllVHostsAndHosts: () => getApp().SyncAllVHostsAndHosts(),
+  OpenProjectInBrowser: (domain) => getApp().OpenProjectInBrowser(domain),
+  OpenFolderInExplorer: (path) => getApp().OpenFolderInExplorer(path),
+  OpenRuntimeFolder: () => getApp().OpenRuntimeFolder(),
+  OpenTerminal: () => getApp().OpenTerminal(),
+  GetDatabaseInfo: () => getApp().GetDatabaseInfo(),
+  GetModulesState: () => getApp().GetModulesState(),
+  SwitchPHPVersion: (versionName) => getApp().SwitchPHPVersion(versionName),
+  TogglePHPExtension: (extName, enabled) => getApp().TogglePHPExtension(extName, enabled),
+  GetLogSources: () => getApp().GetLogSources(),
+  ReadLog: (sourceId, maxLines) => getApp().ReadLog(sourceId, maxLines),
+  ClearLog: (sourceId) => getApp().ClearLog(sourceId),
+  InspectCorePorts: () => getApp().InspectCorePorts(),
+  FreeConflictingPort: (port) => getApp().FreeConflictingPort(port),
+};
+
+export function subscribeWailsEvent<T>(eventName: string, handler: (payload: T) => void): () => void {
+  const rt = window.runtime;
+  if (!rt) {
+    return () => {};
+  }
+
+  const wrapped = (...args: unknown[]) => {
+    handler(args[0] as T);
+  };
+
+  if (typeof rt.EventsOnMultiple === "function") {
+    return rt.EventsOnMultiple(eventName, wrapped, -1);
+  }
+  if (typeof rt.EventsOn === "function") {
+    return rt.EventsOn(eventName, wrapped);
+  }
+  return () => {};
+}
+
+export function formatError(err: unknown): string {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  if (typeof err === "string") {
+    return err;
+  }
+  return "Terjadi kesalahan yang tidak diketahui";
+}

@@ -1,0 +1,90 @@
+//go:build windows
+
+package main
+
+import (
+    "os"
+    "path/filepath"
+    "testing"
+)
+
+func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
+    baseDir := t.TempDir()
+    runtimeRoot := filepath.Join(baseDir, "runtime")
+
+    app := newAppWithRuntimeRoot(runtimeRoot)
+
+    dash, err := app.GetDashboardState()
+    if err != nil {
+        t.Fatalf("GetDashboardState gagal: %v", err)
+    }
+    if len(dash.Services) != 3 {
+        t.Fatalf("seharusnya ada 3 layanan inti (nginx, php, mysql), dapat %d", len(dash.Services))
+    }
+    if dash.Ready {
+        t.Fatalf("dashboard seharusnya belum Ready saat binary runtime kosong")
+    }
+
+    // Buat proyek Laravel uji di luar folder runtime (simulasi lintas drive/folder).
+    projectDir := filepath.Join(baseDir, "projects", "portal-uks")
+    if err := os.MkdirAll(filepath.Join(projectDir, "public"), 0o755); err != nil {
+        t.Fatalf("gagal membuat folder proyek uji: %v", err)
+    }
+    if err := os.WriteFile(filepath.Join(projectDir, "artisan"), []byte("#!/usr/bin/env php\n"), 0o644); err != nil {
+        t.Fatalf("gagal membuat artisan uji: %v", err)
+    }
+    if err := os.WriteFile(filepath.Join(projectDir, "public", "index.php"), []byte("<?php echo 'hi';"), 0o644); err != nil {
+        t.Fatalf("gagal membuat public/index.php uji: %v", err)
+    }
+
+    addRes, err := app.AddProject(projectDir, "")
+    if err != nil {
+        t.Fatalf("AddProject gagal: %v", err)
+    }
+    if addRes.Project == nil || addRes.Project.Domain != "portal-uks.test" || addRes.Project.Framework != "laravel" {
+        t.Fatalf("hasil AddProject tidak sesuai: %+v", addRes.Project)
+    }
+
+    vhostFile := filepath.Join(runtimeRoot, "etc", "nginx", "sites-enabled", "auto.portal-uks.test.conf")
+    if _, err := os.Stat(vhostFile); err != nil {
+        t.Fatalf("file vhost %s seharusnya terbentuk: %v", vhostFile, err)
+    }
+
+    // Uji relokasi proyek ke folder baru.
+    movedDir := filepath.Join(baseDir, "moved", "portal-uks-v2")
+    if err := os.MkdirAll(movedDir, 0o755); err != nil {
+        t.Fatalf("gagal membuat folder relokasi: %v", err)
+    }
+    relocRes, err := app.RelocateProject(addRes.Project.ID, movedDir)
+    if err != nil {
+        t.Fatalf("RelocateProject gagal: %v", err)
+    }
+    if relocRes.Project.RootPath != movedDir {
+        t.Fatalf("RootPath setelah relokasi tidak cocok: %s", relocRes.Project.RootPath)
+    }
+
+    // Uji pembacaan & pengosongan log melalui binding App.
+    logFile := filepath.Join(runtimeRoot, "logs", "nginx-error.log")
+    if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
+        t.Fatalf("gagal membuat folder logs: %v", err)
+    }
+    if err := os.WriteFile(logFile, []byte("err-1\nerr-2\n"), 0o644); err != nil {
+        t.Fatalf("gagal menulis log uji: %v", err)
+    }
+
+    logContent, err := app.ReadLog("nginx-error", 10)
+    if err != nil || len(logContent.Lines) != 2 {
+        t.Fatalf("ReadLog tidak sesuai: %+v (%v)", logContent, err)
+    }
+    if err := app.ClearLog("nginx-error"); err != nil {
+        t.Fatalf("ClearLog gagal: %v", err)
+    }
+
+    // Hapus proyek dan pastikan vhost ikut dibersihkan.
+    if _, err := app.RemoveProject(addRes.Project.ID); err != nil {
+        t.Fatalf("RemoveProject gagal: %v", err)
+    }
+    if _, err := os.Stat(vhostFile); !os.IsNotExist(err) {
+        t.Fatalf("file vhost seharusnya terhapus setelah RemoveProject")
+    }
+}
