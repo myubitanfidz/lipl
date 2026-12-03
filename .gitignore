@@ -1,0 +1,21 @@
+# Hasil build Wails & Go
+build/bin/
+*.exe
+*.dll
+*.test
+*.out
+
+# Direktori kerja lokal (binary Nginx/PHP/MySQL, data DB, SSL, log, config lokal)
+runtime/
+
+# Dependensi dan build frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.log
+
+# File IDE dan sistem operasi Windows
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
