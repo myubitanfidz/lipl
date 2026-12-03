@@ -1,0 +1,552 @@
+//go:build windows
+
+package sys
+
+import (
+    "errors"
+    "fmt"
+    "os"
+    "runtime"
+    "sync"
+    "sync/atomic"
+    "syscall"
+    "time"
+    "unsafe"
+)
+
+const (
+    nimAdd    = 0x00000000
+    nimModify = 0x00000001
+    nimDelete = 0x00000002
+
+    nifMessage = 0x00000001
+    nifIcon    = 0x00000002
+    nifTip     = 0x00000004
+
+    wmNull          = 0x0000
+    wmDestroy       = 0x0002
+    wmClose         = 0x0010
+    wmContextMenu   = 0x007B
+    wmLButtonUp     = 0x0202
+    wmLButtonDblClk = 0x0203
+    wmRButtonUp     = 0x0205
+    wmApp           = 0x8000
+    wmTrayCallback  = wmApp + 1
+
+    mfString    = 0x00000000
+    mfSeparator = 0x00000800
+
+    tpmLeftAlign   = 0x0000
+    tpmRightButton = 0x0002
+    tpmBottomAlign = 0x0020
+    tpmReturnCmd   = 0x0100
+
+    idiApplication = 32512
+    imageIcon      = 1
+    lrLoadFromFile = 0x0010
+    lrDefaultSize  = 0x0040
+
+    menuIDShowWindow   = 1001
+    menuIDStartAll     = 1002
+    menuIDStopAll      = 1003
+    menuIDOpenTerminal = 1004
+    menuIDOpenRuntime  = 1005
+    menuIDQuit         = 1006
+
+    trayCloseTimeout = 3 * time.Second
+)
+
+var (
+    kernel32DLL         = syscall.NewLazyDLL("kernel32.dll")
+    user32DLL           = syscall.NewLazyDLL("user32.dll")
+    shell32DLL          = syscall.NewLazyDLL("shell32.dll")
+    procGetModuleHandle = kernel32DLL.NewProc("GetModuleHandleW")
+
+    procRegisterClassEx        = user32DLL.NewProc("RegisterClassExW")
+    procUnregisterClass        = user32DLL.NewProc("UnregisterClassW")
+    procCreateWindowEx         = user32DLL.NewProc("CreateWindowExW")
+    procDefWindowProc          = user32DLL.NewProc("DefWindowProcW")
+    procDestroyWindow          = user32DLL.NewProc("DestroyWindow")
+    procGetMessage             = user32DLL.NewProc("GetMessageW")
+    procTranslateMessage       = user32DLL.NewProc("TranslateMessage")
+    procDispatchMessage        = user32DLL.NewProc("DispatchMessageW")
+    procPostMessage            = user32DLL.NewProc("PostMessageW")
+    procPostQuitMessage        = user32DLL.NewProc("PostQuitMessage")
+    procLoadIcon               = user32DLL.NewProc("LoadIconW")
+    procLoadImage              = user32DLL.NewProc("LoadImageW")
+    procDestroyIcon            = user32DLL.NewProc("DestroyIcon")
+    procCreatePopupMenu        = user32DLL.NewProc("CreatePopupMenu")
+    procAppendMenu             = user32DLL.NewProc("AppendMenuW")
+    procDestroyMenu            = user32DLL.NewProc("DestroyMenu")
+    procSetForegroundWindow    = user32DLL.NewProc("SetForegroundWindow")
+    procGetCursorPos           = user32DLL.NewProc("GetCursorPos")
+    procTrackPopupMenu         = user32DLL.NewProc("TrackPopupMenu")
+    procRegisterWindowMessage  = user32DLL.NewProc("RegisterWindowMessageW")
+    procShellNotifyIcon        = shell32DLL.NewProc("Shell_NotifyIconW")
+
+    trayCallbackOnce sync.Once
+    trayCallbackPtr  uintptr
+    trayClassCounter atomic.Uint64
+
+    trayInstancesMu sync.RWMutex
+    trayInstances   = make(map[syscall.Handle]*Tray)
+)
+
+type winGUID struct {
+    Data1 uint32
+    Data2 uint16
+    Data3 uint16
+    Data4 [8]byte
+}
+
+type winPoint struct {
+    X int32
+    Y int32
+}
+
+type winMsg struct {
+    HWnd    syscall.Handle
+    Message uint32
+    WParam  uintptr
+    LParam  uintptr
+    Time    uint32
+    Pt      winPoint
+}
+
+type wndClassExW struct {
+    CbSize        uint32
+    Style         uint32
+    LpfnWndProc   uintptr
+    CbClsExtra    int32
+    CbWndExtra    int32
+    HInstance     syscall.Handle
+    HIcon         syscall.Handle
+    HCursor       syscall.Handle
+    HbrBackground syscall.Handle
+    LpszMenuName  *uint16
+    LpszClassName *uint16
+    HIconSm       syscall.Handle
+}
+
+type notifyIconDataW struct {
+    CbSize           uint32
+    HWnd             syscall.Handle
+    UID              uint32
+    UFlags           uint32
+    UCallbackMessage uint32
+    HIcon            syscall.Handle
+    SzTip            [128]uint16
+    DwState          uint32
+    DwStateMask      uint32
+    SzInfo           [256]uint16
+    UVersion         uint32
+    SzInfoTitle      [64]uint16
+    DwInfoFlags      uint32
+    GuidItem         winGUID
+    HBalloonIcon     syscall.Handle
+}
+
+// TrayConfig mendefinisikan tooltip awal, path ikon opsional, dan callback menu klik kanan.
+type TrayConfig struct {
+    Tooltip        string
+    IconPath       string
+    OnShowWindow   func()
+    OnStartAll     func()
+    OnStopAll      func()
+    OnOpenTerminal func()
+    OnOpenRuntime  func()
+    OnQuit         func()
+}
+
+// Tray mengelola ikon System Tray Windows di thread pesan Win32 terpisah
+// agar berjalan mulus berdampingan dengan loop utama Wails.
+type Tray struct {
+    cfg               TrayConfig
+    mu                sync.Mutex
+    hwnd              syscall.Handle
+    hInstance         syscall.Handle
+    hIcon             syscall.Handle
+    ownsIcon          bool
+    nid               notifyIconDataW
+    taskbarCreatedMsg uint32
+    className         string
+    closed            bool
+    closeOnce         sync.Once
+    done              chan struct{}
+}
+
+// StartTray menyalakan ikon System Tray pada thread OS terpisah dan menunggu
+// hingga ikon terpasang di taskbar Windows sebelum kembali.
+func StartTray(cfg TrayConfig) (*Tray, error) {
+    if cfg.Tooltip == "" {
+        cfg.Tooltip = "lipl - Lingkungan Pengembangan Lokal"
+    }
+
+    tray := &Tray{
+        cfg:       cfg,
+        className: fmt.Sprintf("LiplTrayWindow_%d", trayClassCounter.Add(1)),
+        done:      make(chan struct{}),
+    }
+
+    readyCh := make(chan error, 1)
+    go tray.runMessageLoop(readyCh)
+
+    if err := <-readyCh; err != nil {
+        return nil, err
+    }
+    return tray, nil
+}
+
+// UpdateTooltip memperbarui teks tooltip ikon tray saat status layanan berubah.
+func (t *Tray) UpdateTooltip(text string) error {
+    t.mu.Lock()
+    defer t.mu.Unlock()
+
+    if t.closed || t.hwnd == 0 {
+        return nil
+    }
+
+    nid := t.nid
+    nid.UFlags = nifTip
+    copyUTF16(nid.SzTip[:], text)
+    t.nid.SzTip = nid.SzTip
+
+    ret, _, callErr := procShellNotifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+    if ret == 0 {
+        return fmt.Errorf("gagal memperbarui tooltip System Tray: %w", callErr)
+    }
+    return nil
+}
+
+// Close menghapus ikon dari System Tray dan menutup loop pesan Win32 secara bersih.
+func (t *Tray) Close() {
+    if t == nil {
+        return
+    }
+
+    t.closeOnce.Do(func() {
+        t.mu.Lock()
+        hwnd := t.hwnd
+        t.closed = true
+        t.mu.Unlock()
+
+        if hwnd != 0 {
+            _, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
+        }
+
+        select {
+        case <-t.done:
+        case <-time.After(trayCloseTimeout):
+        }
+    })
+}
+
+func (t *Tray) runMessageLoop(readyCh chan<- error) {
+    // Loop pesan Win32 wajib terikat ke satu thread OS yang sama sepanjang hidup jendela.
+    runtime.LockOSThread()
+    defer runtime.UnlockOSThread()
+    defer close(t.done)
+
+    hInst, _, _ := procGetModuleHandle.Call(0)
+    t.hInstance = syscall.Handle(hInst)
+
+    classNamePtr, err := syscall.UTF16PtrFromString(t.className)
+    if err != nil {
+        readyCh <- err
+        return
+    }
+
+    wc := wndClassExW{
+        CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+        LpfnWndProc:   getTrayWndProcCallback(),
+        HInstance:     t.hInstance,
+        LpszClassName: classNamePtr,
+    }
+
+    atom, _, regErr := procRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc)))
+    if atom == 0 {
+        readyCh <- fmt.Errorf("RegisterClassExW gagal: %w", regErr)
+        return
+    }
+    defer func() {
+        _, _, _ = procUnregisterClass.Call(uintptr(unsafe.Pointer(classNamePtr)), uintptr(t.hInstance))
+    }()
+
+    titlePtr, _ := syscall.UTF16PtrFromString("lipl tray host")
+    hwndRaw, _, createErr := procCreateWindowEx.Call(
+        0,
+        uintptr(unsafe.Pointer(classNamePtr)),
+        uintptr(unsafe.Pointer(titlePtr)),
+        0,
+        0, 0, 0, 0,
+        0, 0,
+        uintptr(t.hInstance),
+        0,
+    )
+    if hwndRaw == 0 {
+        readyCh <- fmt.Errorf("CreateWindowExW gagal: %w", createErr)
+        return
+    }
+
+    hwnd := syscall.Handle(hwndRaw)
+    hIcon, ownsIcon := loadTrayIcon(t.cfg.IconPath)
+
+    taskbarPtr, _ := syscall.UTF16PtrFromString("TaskbarCreated")
+    taskbarMsg, _, _ := procRegisterWindowMessage.Call(uintptr(unsafe.Pointer(taskbarPtr)))
+
+    nid := notifyIconDataW{
+        CbSize:           uint32(unsafe.Sizeof(notifyIconDataW{})),
+        HWnd:             hwnd,
+        UID:              1,
+        UFlags:           nifMessage | nifIcon | nifTip,
+        UCallbackMessage: wmTrayCallback,
+        HIcon:            hIcon,
+    }
+    copyUTF16(nid.SzTip[:], t.cfg.Tooltip)
+
+    t.mu.Lock()
+    t.hwnd = hwnd
+    t.hIcon = hIcon
+    t.ownsIcon = ownsIcon
+    t.nid = nid
+    t.taskbarCreatedMsg = uint32(taskbarMsg)
+    t.mu.Unlock()
+
+    registerTrayInstance(hwnd, t)
+
+    ret, _, addErr := procShellNotifyIcon.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+    if ret == 0 {
+        unregisterTrayInstance(hwnd)
+        _, _, _ = procDestroyWindow.Call(uintptr(hwnd))
+        if ownsIcon && hIcon != 0 {
+            _, _, _ = procDestroyIcon.Call(uintptr(hIcon))
+        }
+        readyCh <- fmt.Errorf("Shell_NotifyIconW(NIM_ADD) gagal: %w", addErr)
+        return
+    }
+
+    readyCh <- nil
+
+    var msg winMsg
+    for {
+        res, _, _ := procGetMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
+        code := int32(res)
+        if code <= 0 {
+            break
+        }
+        _, _, _ = procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+        _, _, _ = procDispatchMessage.Call(uintptr(unsafe.Pointer(&msg)))
+    }
+
+    unregisterTrayInstance(hwnd)
+    if ownsIcon && hIcon != 0 {
+        _, _, _ = procDestroyIcon.Call(uintptr(hIcon))
+    }
+}
+
+func (t *Tray) handleMessage(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
+    if t.taskbarCreatedMsg != 0 && msg == t.taskbarCreatedMsg {
+        t.readdIconAfterExplorerRestart()
+        return 0
+    }
+
+    switch msg {
+    case wmTrayCallback:
+        switch lParam {
+        case wmLButtonUp, wmLButtonDblClk:
+            t.dispatchAction(menuIDShowWindow)
+        case wmRButtonUp, wmContextMenu:
+            t.showContextMenu(hwnd)
+        }
+        return 0
+
+    case wmClose:
+        t.removeIcon()
+        _, _, _ = procDestroyWindow.Call(uintptr(hwnd))
+        return 0
+
+    case wmDestroy:
+        t.removeIcon()
+        _, _, _ = procPostQuitMessage.Call(0)
+        return 0
+    }
+
+    ret, _, _ := procDefWindowProc.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+    return ret
+}
+
+func (t *Tray) showContextMenu(hwnd syscall.Handle) {
+    menuRaw, _, _ := procCreatePopupMenu.Call()
+    if menuRaw == 0 {
+        return
+    }
+    defer func() {
+        _, _, _ = procDestroyMenu.Call(menuRaw)
+    }()
+
+    appendMenuItem(menuRaw, menuIDShowWindow, "Buka Jendela lipl")
+    appendMenuSeparator(menuRaw)
+    appendMenuItem(menuRaw, menuIDStartAll, "Start All (Nginx, PHP, MySQL)")
+    appendMenuItem(menuRaw, menuIDStopAll, "Stop All")
+    appendMenuSeparator(menuRaw)
+    appendMenuItem(menuRaw, menuIDOpenTerminal, "Buka Terminal (PATH)")
+    appendMenuItem(menuRaw, menuIDOpenRuntime, "Buka Folder Runtime")
+    appendMenuSeparator(menuRaw)
+    appendMenuItem(menuRaw, menuIDQuit, "Keluar (Hentikan Semua Layanan)")
+
+    var pt winPoint
+    _, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+
+    // Microsoft mensyaratkan SetForegroundWindow sebelum TrackPopupMenu
+    // dan PostMessage(WM_NULL) sesudahnya agar menu menutup saat pengguna mengklik area lain.
+    _, _, _ = procSetForegroundWindow.Call(uintptr(hwnd))
+    cmdID, _, _ := procTrackPopupMenu.Call(
+        menuRaw,
+        tpmLeftAlign|tpmBottomAlign|tpmRightButton|tpmReturnCmd,
+        uintptr(pt.X),
+        uintptr(pt.Y),
+        0,
+        uintptr(hwnd),
+        0,
+    )
+    _, _, _ = procPostMessage.Call(uintptr(hwnd), wmNull, 0, 0)
+
+    if cmdID != 0 {
+        t.dispatchAction(uint32(cmdID))
+    }
+}
+
+func (t *Tray) dispatchAction(cmdID uint32) {
+    var fn func()
+    switch cmdID {
+    case menuIDShowWindow:
+        fn = t.cfg.OnShowWindow
+    case menuIDStartAll:
+        fn = t.cfg.OnStartAll
+    case menuIDStopAll:
+        fn = t.cfg.OnStopAll
+    case menuIDOpenTerminal:
+        fn = t.cfg.OnOpenTerminal
+    case menuIDOpenRuntime:
+        fn = t.cfg.OnOpenRuntime
+    case menuIDQuit:
+        fn = t.cfg.OnQuit
+    }
+    if fn != nil {
+        go fn()
+    }
+}
+
+func (t *Tray) readdIconAfterExplorerRestart() {
+    t.mu.Lock()
+    if t.closed || t.hwnd == 0 {
+        t.mu.Unlock()
+        return
+    }
+    nid := t.nid
+    nid.UFlags = nifMessage | nifIcon | nifTip
+    t.mu.Unlock()
+
+    _, _, _ = procShellNotifyIcon.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+}
+
+func (t *Tray) removeIcon() {
+    t.mu.Lock()
+    hwnd := t.hwnd
+    nid := t.nid
+    t.hwnd = 0
+    t.closed = true
+    t.mu.Unlock()
+
+    if hwnd != 0 {
+        _, _, _ = procShellNotifyIcon.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+    }
+}
+
+func getTrayWndProcCallback() uintptr {
+    trayCallbackOnce.Do(func() {
+        trayCallbackPtr = syscall.NewCallback(trayWndProc)
+    })
+    return trayCallbackPtr
+}
+
+// Semua parameter wajib bertipe uintptr agar sesuai kontrak syscall.NewCallback di Windows amd64.
+func trayWndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+    trayInstancesMu.RLock()
+    tray := trayInstances[syscall.Handle(hwnd)]
+    trayInstancesMu.RUnlock()
+
+    if tray == nil {
+        ret, _, _ := procDefWindowProc.Call(hwnd, msg, wParam, lParam)
+        return ret
+    }
+    return tray.handleMessage(syscall.Handle(hwnd), uint32(msg), wParam, lParam)
+}
+
+func registerTrayInstance(hwnd syscall.Handle, tray *Tray) {
+    trayInstancesMu.Lock()
+    trayInstances[hwnd] = tray
+    trayInstancesMu.Unlock()
+}
+
+func unregisterTrayInstance(hwnd syscall.Handle) {
+    trayInstancesMu.Lock()
+    delete(trayInstances, hwnd)
+    trayInstancesMu.Unlock()
+}
+
+func loadTrayIcon(iconPath string) (syscall.Handle, bool) {
+    if iconPath != "" {
+        if info, err := os.Stat(iconPath); err == nil && !info.IsDir() {
+            if ptr, err := syscall.UTF16PtrFromString(iconPath); err == nil {
+                h, _, _ := procLoadImage.Call(
+                    0,
+                    uintptr(unsafe.Pointer(ptr)),
+                    imageIcon,
+                    0,
+                    0,
+                    lrLoadFromFile|lrDefaultSize,
+                )
+                if h != 0 {
+                    return syscall.Handle(h), true
+                }
+            }
+        }
+    }
+
+    h, _, _ := procLoadIcon.Call(0, idiApplication)
+    return syscall.Handle(h), false
+}
+
+func appendMenuItem(menu uintptr, id uint32, label string) {
+    ptr, err := syscall.UTF16PtrFromString(label)
+    if err != nil {
+        return
+    }
+    _, _, _ = procAppendMenu.Call(menu, mfString, uintptr(id), uintptr(unsafe.Pointer(ptr)))
+}
+
+func appendMenuSeparator(menu uintptr) {
+    _, _, _ = procAppendMenu.Call(menu, mfSeparator, 0, 0)
+}
+
+func copyUTF16(dst []uint16, src string) {
+    if len(dst) == 0 {
+        return
+    }
+    encoded, err := syscall.UTF16FromString(src)
+    if err != nil {
+        dst[0] = 0
+        return
+    }
+    maxCopy := len(dst) - 1
+    if len(encoded) < len(dst) {
+        copy(dst, encoded)
+        return
+    }
+    copy(dst[:maxCopy], encoded[:maxCopy])
+    dst[maxCopy] = 0
+}
+
+// ErrTrayUnavailable dipakai hanya bila caller ingin mengecek kegagalan inisialisasi tray.
+var ErrTrayUnavailable = errors.New("System Tray Windows tidak dapat diinisialisasi")

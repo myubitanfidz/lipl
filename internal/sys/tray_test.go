@@ -1,0 +1,45 @@
+//go:build windows
+
+package sys
+
+import (
+    "runtime"
+    "testing"
+    "unsafe"
+)
+
+func TestWin64TrayStructAlignment(t *testing.T) {
+    if runtime.GOARCH != "amd64" {
+        t.Skip("pemeriksaan ukuran struct khusus windows/amd64")
+    }
+
+    if got := unsafe.Sizeof(wndClassExW{}); got != 80 {
+        t.Fatalf("ukuran WNDCLASSEXW tidak sesuai ABI x64: dapat %d, harap 80", got)
+    }
+    if got := unsafe.Sizeof(winMsg{}); got != 48 {
+        t.Fatalf("ukuran MSG tidak sesuai ABI x64: dapat %d, harap 48", got)
+    }
+    if got := unsafe.Sizeof(notifyIconDataW{}); got != 976 {
+        t.Fatalf("ukuran NOTIFYICONDATAW tidak sesuai ABI x64: dapat %d, harap 976", got)
+    }
+}
+
+func TestTrayLifecycleStartUpdateAndClose(t *testing.T) {
+    tray, err := StartTray(TrayConfig{
+        Tooltip: "lipl - Uji System Tray",
+    })
+    if err != nil {
+        t.Fatalf("StartTray gagal: %v", err)
+    }
+    t.Cleanup(func() {
+        tray.Close()
+    })
+
+    if err := tray.UpdateTooltip("lipl - 2 layanan aktif"); err != nil {
+        t.Fatalf("UpdateTooltip gagal: %v", err)
+    }
+
+    // Memanggil Close dua kali harus aman (idempoten).
+    tray.Close()
+    tray.Close()
+}

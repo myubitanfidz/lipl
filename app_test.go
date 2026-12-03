@@ -88,3 +88,25 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
         t.Fatalf("file vhost seharusnya terhapus setelah RemoveProject")
     }
 }
+
+func TestAppMinimizeToTrayPreferencePersistence(t *testing.T) {
+    runtimeRoot := filepath.Join(t.TempDir(), "runtime")
+    app := newAppWithRuntimeRoot(runtimeRoot)
+
+    if err := app.SetMinimizeToTray(false); err != nil {
+        t.Fatalf("SetMinimizeToTray(false) gagal: %v", err)
+    }
+
+    reloaded := newAppWithRuntimeRoot(runtimeRoot)
+    dash, err := reloaded.GetDashboardState()
+    if err != nil {
+        t.Fatalf("GetDashboardState gagal: %v", err)
+    }
+    if dash.Config.MinimizeToTray {
+        t.Fatalf("MinimizeToTray seharusnya tersimpan sebagai false")
+    }
+
+    if err := reloaded.SetMinimizeToTray(true); err != nil {
+        t.Fatalf("SetMinimizeToTray(true) gagal: %v", err)
+    }
+}

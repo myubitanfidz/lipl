@@ -9,6 +9,7 @@ import (
     "os"
     "path/filepath"
     "sync"
+    "sync/atomic"
     "time"
 
     wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -17,6 +18,7 @@ import (
     "lipl/internal/core"
     "lipl/internal/drivers"
     "lipl/internal/setup"
+    "lipl/internal/sys"
     "lipl/internal/vhost"
 )
 
@@ -53,6 +55,8 @@ type App struct {
     mysql       *drivers.MySQLDriver
     registry    *vhost.Registry
     vhostGen    *vhost.NginxGenerator
+    tray        *sys.Tray
+    quitting    atomic.Bool
     initErr     error
 }
 
@@ -77,6 +81,8 @@ func (a *App) startup(ctx context.Context) {
     }
     a.mu.Unlock()
 
+    a.startSystemTray()
+
     wailsRuntime.OnFileDrop(ctx, func(x, y int, droppedPaths []string) {
         if len(droppedPaths) == 0 {
             return
@@ -85,8 +91,75 @@ func (a *App) startup(ctx context.Context) {
     })
 }
 
+// beforeClose menyembunyikan jendela ke System Tray saat tombol X diklik jika
+// preferensi MinimizeToTray aktif dan pengguna belum meminta keluar penuh.
+func (a *App) beforeClose(ctx context.Context) bool {
+    if a.quitting.Load() {
+        return false
+    }
+
+    a.mu.Lock()
+    shouldHide := a.cfg.MinimizeToTray && a.tray != nil
+    a.mu.Unlock()
+
+    if shouldHide {
+        wailsRuntime.WindowHide(ctx)
+        return true
+    }
+    return false
+}
+
 func (a *App) shutdown(ctx context.Context) {
+    a.mu.Lock()
+    tray := a.tray
+    a.tray = nil
+    a.mu.Unlock()
+
+    if tray != nil {
+        tray.Close()
+    }
+
     _, _ = a.StopAllServices()
+}
+
+// ShowWindow memunculkan kembali jendela utama lipl dari System Tray atau kondisi minimize.
+func (a *App) ShowWindow() {
+    a.mu.Lock()
+    ctx := a.ctx
+    a.mu.Unlock()
+
+    if ctx == nil {
+        return
+    }
+    wailsRuntime.WindowUnminimise(ctx)
+    wailsRuntime.WindowShow(ctx)
+}
+
+// QuitApp mengakhiri aplikasi sepenuhnya (melewati MinimizeToTray) dan memicu shutdown layanan.
+func (a *App) QuitApp() {
+    a.quitting.Store(true)
+
+    a.mu.Lock()
+    ctx := a.ctx
+    a.mu.Unlock()
+
+    if ctx != nil {
+        wailsRuntime.Quit(ctx)
+    }
+}
+
+// SetMinimizeToTray mengubah dan menyimpan preferensi sembunyikan ke System Tray saat jendela ditutup.
+func (a *App) SetMinimizeToTray(enabled bool) error {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return a.initErr
+    }
+
+    a.cfg.MinimizeToTray = enabled
+    cfgPath := filepath.Join(a.paths.Root, "config", "app.json")
+    return config.Save(cfgPath, a.cfg)
 }
 
 func (a *App) initializeLocked() error {
@@ -143,6 +216,86 @@ func (a *App) rebuildDriversLocked() {
         Paths: a.paths,
         Port:  a.cfg.Ports.MySQL,
     })
+}
+
+func (a *App) startSystemTray() {
+    tray, err := sys.StartTray(sys.TrayConfig{
+        Tooltip:      "lipl - Lingkungan Pengembangan Lokal",
+        IconPath:     a.findTrayIconPath(),
+        OnShowWindow: a.ShowWindow,
+        OnStartAll: func() {
+            res, err := a.StartAllServices()
+            if err != nil {
+                a.emitStateNotice("err", err.Error())
+                return
+            }
+            tone := "ok"
+            if !res.Success {
+                tone = "warn"
+            }
+            a.emitStateNotice(tone, res.Message)
+        },
+        OnStopAll: func() {
+            res, err := a.StopAllServices()
+            if err != nil {
+                a.emitStateNotice("err", err.Error())
+                return
+            }
+            a.emitStateNotice("ok", res.Message)
+        },
+        OnOpenTerminal: func() {
+            _ = a.OpenTerminal()
+        },
+        OnOpenRuntime: func() {
+            _ = a.OpenRuntimeFolder()
+        },
+        OnQuit: a.QuitApp,
+    })
+    if err != nil {
+        return
+    }
+
+    a.mu.Lock()
+    a.tray = tray
+    a.mu.Unlock()
+
+    a.refreshTrayTooltip()
+}
+
+func (a *App) emitStateNotice(tone string, message string) {
+    a.mu.Lock()
+    ctx := a.ctx
+    a.mu.Unlock()
+
+    if ctx == nil {
+        return
+    }
+    wailsRuntime.EventsEmit(ctx, "lipl:state-changed", map[string]string{
+        "tone":    tone,
+        "message": message,
+    })
+}
+
+func (a *App) refreshTrayTooltip() {
+    a.mu.Lock()
+    tray := a.tray
+    if tray == nil || a.initErr != nil {
+        a.mu.Unlock()
+        return
+    }
+    running := 0
+    for _, drv := range []drivers.ServiceDriver{a.nginx, a.php, a.mysql} {
+        if drv != nil && drv.Status().Running {
+            running++
+        }
+    }
+    a.mu.Unlock()
+
+    tip := "lipl - Semua layanan berhenti"
+    if running > 0 {
+        tip = fmt.Sprintf("lipl - %d dari 3 layanan aktif", running)
+    }
+    _ = tray.UpdateTooltip(tip)
 }
 
 // GetDashboardState mengembalikan kondisi terbaru seluruh layanan dan kesiapan runtime.
@@ -203,10 +356,10 @@ func (a *App) RunFirstTimeSetup() (setup.Report, error) {
 // StartAllServices menyalakan PHP pool, Nginx, dan MySQL secara berurutan untuk layanan yang terpasang.
 func (a *App) StartAllServices() (ActionResult, error) {
     a.mu.Lock()
-    defer a.mu.Unlock()
-
     if a.initErr != nil {
-        return ActionResult{}, a.initErr
+        err := a.initErr
+        a.mu.Unlock()
+        return ActionResult{}, err
     }
 
     ordered := []drivers.ServiceDriver{a.php, a.nginx, a.mysql}
@@ -224,6 +377,9 @@ func (a *App) StartAllServices() (ActionResult, error) {
         }
         startedCount++
     }
+    a.mu.Unlock()
+
+    a.refreshTrayTooltip()
 
     if startedCount == 0 && len(warnings) > 0 {
         return ActionResult{
@@ -248,10 +404,10 @@ func (a *App) StartAllServices() (ActionResult, error) {
 // StopAllServices mematikan Nginx, PHP pool, dan MySQL secara halus.
 func (a *App) StopAllServices() (ActionResult, error) {
     a.mu.Lock()
-    defer a.mu.Unlock()
-
     if a.initErr != nil {
-        return ActionResult{}, a.initErr
+        err := a.initErr
+        a.mu.Unlock()
+        return ActionResult{}, err
     }
 
     ordered := []drivers.ServiceDriver{a.nginx, a.php, a.mysql}
@@ -268,6 +424,9 @@ func (a *App) StopAllServices() (ActionResult, error) {
             warnings = append(warnings, err.Error())
         }
     }
+    a.mu.Unlock()
+
+    a.refreshTrayTooltip()
 
     return ActionResult{
         Success:  len(warnings) == 0,
@@ -279,25 +438,31 @@ func (a *App) StopAllServices() (ActionResult, error) {
 // StartService menyalakan satu layanan spesifik (nginx, php, atau mysql).
 func (a *App) StartService(serviceID string) error {
     a.mu.Lock()
-    defer a.mu.Unlock()
-
     drv, err := a.getDriverLocked(serviceID)
     if err != nil {
+        a.mu.Unlock()
         return err
     }
-    return drv.Start()
+    err = drv.Start()
+    a.mu.Unlock()
+
+    a.refreshTrayTooltip()
+    return err
 }
 
 // StopService menghentikan satu layanan spesifik.
 func (a *App) StopService(serviceID string) error {
     a.mu.Lock()
-    defer a.mu.Unlock()
-
     drv, err := a.getDriverLocked(serviceID)
     if err != nil {
+        a.mu.Unlock()
         return err
     }
-    return drv.Stop()
+    err = drv.Stop()
+    a.mu.Unlock()
+
+    a.refreshTrayTooltip()
+    return err
 }
 
 // ReloadService memuat ulang satu layanan spesifik tanpa mengganggu layanan lain.
@@ -353,6 +518,25 @@ func (a *App) findHostsHelperPath() string {
     if cwd, err := os.Getwd(); err == nil {
         candidates = append(candidates, filepath.Join(cwd, "build", "bin", "lipl-hosts.exe"))
     }
+
+    for _, candidate := range candidates {
+        info, err := os.Stat(candidate)
+        if err == nil && !info.IsDir() {
+            return candidate
+        }
+    }
+    return ""
+}
+
+func (a *App) findTrayIconPath() string {
+    candidates := make([]string, 0, 3)
+    if exePath, err := os.Executable(); err == nil {
+        candidates = append(candidates, filepath.Join(filepath.Dir(exePath), "icon.ico"))
+    }
+    if cwd, err := os.Getwd(); err == nil {
+        candidates = append(candidates, filepath.Join(cwd, "build", "windows", "icon.ico"))
+    }
+    candidates = append(candidates, filepath.Join(a.paths.Root, "icon.ico"))
 
     for _, candidate := range candidates {
         info, err := os.Stat(candidate)

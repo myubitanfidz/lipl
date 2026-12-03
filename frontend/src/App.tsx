@@ -13,6 +13,11 @@ interface ToastState {
   message: string;
 }
 
+interface TrayNoticeEvent {
+  tone?: "ok" | "warn" | "err";
+  message?: string;
+}
+
 export default function App() {
   const [page, setPage] = useState<NavPage>("home");
   const [dashboard, setDashboard] = useState<DashboardState | null>(null);
@@ -56,13 +61,51 @@ export default function App() {
     });
   }, []);
 
+  // Sinkronkan dashboard segera bila pengguna menekan Start All / Stop All dari System Tray.
+  useEffect(() => {
+    return subscribeWailsEvent<TrayNoticeEvent>("lipl:state-changed", (payload) => {
+      void refreshDashboard();
+      if (payload?.message) {
+        notify(payload.tone ?? "ok", payload.message);
+      }
+    });
+  }, [notify, refreshDashboard]);
+
   const consumeDrop = useCallback(() => {
     setDroppedPaths([]);
   }, []);
 
+  const handleToggleMinimizeToTray = useCallback(
+    async (enabled: boolean) => {
+      try {
+        await liplApi.SetMinimizeToTray(enabled);
+        await refreshDashboard();
+        notify(
+          "ok",
+          enabled
+            ? "Tombol tutup akan menyembunyikan lipl ke System Tray."
+            : "Tombol tutup akan langsung menghentikan aplikasi."
+        );
+      } catch (err) {
+        notify("err", formatError(err));
+      }
+    },
+    [notify, refreshDashboard]
+  );
+
+  const handleQuitApp = useCallback(() => {
+    liplApi.QuitApp().catch((err) => notify("err", formatError(err)));
+  }, [notify]);
+
   return (
     <div className="app-shell">
-      <Sidebar activePage={page} onSelect={setPage} dashboard={dashboard} />
+      <Sidebar
+        activePage={page}
+        onSelect={setPage}
+        dashboard={dashboard}
+        onToggleMinimizeToTray={handleToggleMinimizeToTray}
+        onQuitApp={handleQuitApp}
+      />
 
       <main className="main-area">
         <div className="content-scroll">

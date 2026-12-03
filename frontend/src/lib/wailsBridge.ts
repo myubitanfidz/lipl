@@ -19,6 +19,8 @@ interface WailsAppBindings {
   StartService(serviceId: string): Promise<void>;
   StopService(serviceId: string): Promise<void>;
   ReloadService(serviceId: string): Promise<void>;
+  SetMinimizeToTray(enabled: boolean): Promise<void>;
+  QuitApp(): Promise<void>;
   ListProjects(): Promise<Project[]>;
   PickFolderDialog(title: string): Promise<string>;
   AddProject(rootPath: string, customDomain: string): Promise<ProjectSyncResult>;
@@ -76,6 +78,8 @@ export const liplApi: WailsAppBindings = {
   StartService: (id) => getApp().StartService(id),
   StopService: (id) => getApp().StopService(id),
   ReloadService: (id) => getApp().ReloadService(id),
+  SetMinimizeToTray: (enabled) => getApp().SetMinimizeToTray(enabled),
+  QuitApp: () => getApp().QuitApp(),
   ListProjects: () => getApp().ListProjects(),
   PickFolderDialog: (title) => getApp().PickFolderDialog(title),
   AddProject: (rootPath, customDomain) => getApp().AddProject(rootPath, customDomain),
