@@ -1,0 +1,214 @@
+package vhost
+
+import (
+    "errors"
+    "fmt"
+    "os"
+    "path/filepath"
+    "regexp"
+    "sort"
+    "strings"
+    "time"
+)
+
+const (
+    // DefaultWindowsHostsPath adalah lokasi baku file hosts pada sistem operasi Windows.
+    DefaultWindowsHostsPath = `C:\Windows\System32\drivers\etc\hosts`
+
+    HostsBlockStart = "# >>> LIPL_MANAGED_START"
+    HostsBlockEnd   = "# <<< LIPL_MANAGED_END"
+
+    defaultDomainSuffix = ".test"
+    maxDomainLength     = 253
+    hostsWriteRetries   = 3
+    hostsRetryDelay     = 250 * time.Millisecond
+)
+
+var (
+    domainLabelPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+    nonSlugCharPattern = regexp.MustCompile(`[^a-z0-9.-]+`)
+    multiDashPattern   = regexp.MustCompile(`-+`)
+)
+
+// ValidateDomain memastikan domain hanya memakai karakter hostname yang sah
+// untuk mencegah injeksi baris baru atau entri ilegal ke file hosts dan Nginx.
+func ValidateDomain(domain string) error {
+    trimmed := strings.TrimSpace(domain)
+    if trimmed == "" {
+        return errors.New("domain tidak boleh kosong")
+    }
+    if len(trimmed) > maxDomainLength {
+        return fmt.Errorf("domain melebihi panjang maksimal %d karakter", maxDomainLength)
+    }
+    if trimmed != strings.ToLower(trimmed) {
+        return fmt.Errorf("domain %q harus menggunakan huruf kecil semua", domain)
+    }
+    if strings.ContainsAny(trimmed, " \t\r\n/\\:;\"'") {
+        return fmt.Errorf("domain %q mengandung karakter tidak valid", domain)
+    }
+    if !strings.Contains(trimmed, ".") {
+        return fmt.Errorf("domain %q harus memiliki akhiran (misalnya .test)", domain)
+    }
+
+    labels := strings.Split(trimmed, ".")
+    for _, label := range labels {
+        if !domainLabelPattern.MatchString(label) {
+            return fmt.Errorf("label %q pada domain %q tidak valid", label, domain)
+        }
+    }
+
+    return nil
+}
+
+// NormalizeDomain mengubah nama folder atau input pengguna menjadi domain lokal
+// yang valid (menambahkan akhiran .test secara otomatis jika belum bertitik).
+func NormalizeDomain(raw string) (string, error) {
+    cleaned := strings.ToLower(strings.TrimSpace(raw))
+    cleaned = strings.ReplaceAll(cleaned, "_", "-")
+    cleaned = strings.ReplaceAll(cleaned, " ", "-")
+    cleaned = nonSlugCharPattern.ReplaceAllString(cleaned, "-")
+    cleaned = multiDashPattern.ReplaceAllString(cleaned, "-")
+    cleaned = strings.Trim(cleaned, ".-")
+
+    if cleaned == "" {
+        return "", fmt.Errorf("tidak dapat membentuk domain valid dari %q", raw)
+    }
+    if !strings.Contains(cleaned, ".") {
+        cleaned += defaultDomainSuffix
+    }
+
+    if err := ValidateDomain(cleaned); err != nil {
+        return "", err
+    }
+    return cleaned, nil
+}
+
+// SyncHostsContent memperbarui hanya area di antara HostsBlockStart dan HostsBlockEnd
+// tanpa menyentuh entri manual pengguna di luar penanda.
+func SyncHostsContent(existing string, domains []string) (string, error) {
+    uniqueDomains, err := sanitizeDomainList(domains)
+    if err != nil {
+        return "", err
+    }
+
+    normalized := strings.ReplaceAll(existing, "\r\n", "\n")
+    lines := strings.Split(normalized, "\n")
+
+    startIdx := -1
+    endIdx := -1
+    for i, line := range lines {
+        trimmed := strings.TrimSpace(line)
+        if trimmed == HostsBlockStart && startIdx == -1 {
+            startIdx = i
+            continue
+        }
+        if trimmed == HostsBlockEnd {
+            endIdx = i
+            break
+        }
+    }
+
+    if (startIdx == -1 && endIdx != -1) || (startIdx != -1 && endIdx == -1) || (startIdx != -1 && endIdx < startIdx) {
+        return "", errors.New("penanda blok LIPL pada file hosts tidak berpasangan; periksa file hosts secara manual")
+    }
+
+    var managedLines []string
+    if len(uniqueDomains) > 0 {
+        managedLines = make([]string, 0, len(uniqueDomains)+2)
+        managedLines = append(managedLines, HostsBlockStart)
+        for _, domain := range uniqueDomains {
+            managedLines = append(managedLines, fmt.Sprintf("127.0.0.1   %s", domain))
+        }
+        managedLines = append(managedLines, HostsBlockEnd)
+    }
+
+    var updatedLines []string
+    if startIdx != -1 {
+        before := lines[:startIdx]
+        after := lines[endIdx+1:]
+        updatedLines = append(updatedLines, before...)
+        updatedLines = append(updatedLines, managedLines...)
+        updatedLines = append(updatedLines, after...)
+    } else {
+        updatedLines = append(updatedLines, lines...)
+        if len(managedLines) > 0 {
+            for len(updatedLines) > 0 && strings.TrimSpace(updatedLines[len(updatedLines)-1]) == "" {
+                updatedLines = updatedLines[:len(updatedLines)-1]
+            }
+            if len(updatedLines) > 0 {
+                updatedLines = append(updatedLines, "")
+            }
+            updatedLines = append(updatedLines, managedLines...)
+        }
+    }
+
+    result := strings.TrimRight(strings.Join(updatedLines, "\r\n"), "\r\n")
+    if result != "" {
+        result += "\r\n"
+    }
+    return result, nil
+}
+
+// SyncHostsFile membaca file hosts, membuat cadangan singkat (.lipl.bak),
+// melepas atribut read-only bila perlu, lalu menulis ulang dengan mekanisme retry.
+func SyncHostsFile(hostsPath string, domains []string) error {
+    if strings.TrimSpace(hostsPath) == "" {
+        return errors.New("path file hosts tidak boleh kosong")
+    }
+    hostsPath = filepath.Clean(hostsPath)
+
+    raw, err := os.ReadFile(hostsPath)
+    if err != nil && !errors.Is(err, os.ErrNotExist) {
+        return fmt.Errorf("gagal membaca file hosts %s: %w", hostsPath, err)
+    }
+
+    updated, err := SyncHostsContent(string(raw), domains)
+    if err != nil {
+        return err
+    }
+
+    if string(raw) == updated {
+        return nil
+    }
+
+    if len(raw) > 0 {
+        backupPath := hostsPath + ".lipl.bak"
+        _ = os.WriteFile(backupPath, raw, 0o644)
+    }
+
+    // File hosts di Windows terkadang dikunci sebentar oleh antivirus atau berstatus Read-Only.
+    var writeErr error
+    for attempt := 0; attempt < hostsWriteRetries; attempt++ {
+        _ = os.Chmod(hostsPath, 0o644)
+        writeErr = os.WriteFile(hostsPath, []byte(updated), 0o644)
+        if writeErr == nil {
+            return nil
+        }
+        time.Sleep(hostsRetryDelay)
+    }
+
+    return fmt.Errorf("gagal menulis file hosts %s setelah %d percobaan: %w", hostsPath, hostsWriteRetries, writeErr)
+}
+
+func sanitizeDomainList(domains []string) ([]string, error) {
+    seen := make(map[string]struct{}, len(domains))
+    result := make([]string, 0, len(domains))
+
+    for _, domain := range domains {
+        cleaned := strings.TrimSpace(domain)
+        if cleaned == "" {
+            continue
+        }
+        if err := ValidateDomain(cleaned); err != nil {
+            return nil, err
+        }
+        if _, exists := seen[cleaned]; exists {
+            continue
+        }
+        seen[cleaned] = struct{}{}
+        result = append(result, cleaned)
+    }
+
+    sort.Strings(result)
+    return result, nil
+}
