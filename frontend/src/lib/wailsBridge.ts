@@ -8,6 +8,7 @@ import type {
   PortStatus,
   Project,
   ProjectSyncResult,
+  SSLStatus,
   SetupReport,
 } from "../types/lipl";
 
@@ -21,6 +22,9 @@ interface WailsAppBindings {
   ReloadService(serviceId: string): Promise<void>;
   SetMinimizeToTray(enabled: boolean): Promise<void>;
   QuitApp(): Promise<void>;
+  GetSSLStatus(): Promise<SSLStatus>;
+  TrustLocalRootCA(): Promise<SSLStatus>;
+  ToggleProjectSSL(id: string, enabled: boolean): Promise<ProjectSyncResult>;
   ListProjects(): Promise<Project[]>;
   PickFolderDialog(title: string): Promise<string>;
   AddProject(rootPath: string, customDomain: string): Promise<ProjectSyncResult>;
@@ -80,6 +84,9 @@ export const liplApi: WailsAppBindings = {
   ReloadService: (id) => getApp().ReloadService(id),
   SetMinimizeToTray: (enabled) => getApp().SetMinimizeToTray(enabled),
   QuitApp: () => getApp().QuitApp(),
+  GetSSLStatus: () => getApp().GetSSLStatus(),
+  TrustLocalRootCA: () => getApp().TrustLocalRootCA(),
+  ToggleProjectSSL: (id, enabled) => getApp().ToggleProjectSSL(id, enabled),
   ListProjects: () => getApp().ListProjects(),
   PickFolderDialog: (title) => getApp().PickFolderDialog(title),
   AddProject: (rootPath, customDomain) => getApp().AddProject(rootPath, customDomain),

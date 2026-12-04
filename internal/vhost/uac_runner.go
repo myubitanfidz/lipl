@@ -24,20 +24,11 @@ const (
 var ErrUACCancelled = errors.New("elevasi UAC dibatalkan oleh pengguna")
 
 // RunHostsHelperElevated menjalankan binary lipl-hosts.exe dengan elevasi UAC
-// sambil menjaga proses GUI utama lipl.exe tetap berjalan sebagai user biasa.
+// untuk memperbarui file hosts Windows dan membersihkan cache DNS.
 func RunHostsHelperElevated(ctx context.Context, helperExePath string, tmpDir string, domains []string) error {
-    if !fileExists(helperExePath) {
-        return fmt.Errorf("binary helper hosts tidak ditemukan di %s", helperExePath)
-    }
-
     validated, err := sanitizeDomainList(domains)
     if err != nil {
         return err
-    }
-
-    absHelper, err := filepath.Abs(helperExePath)
-    if err != nil {
-        return fmt.Errorf("gagal menyelesaikan path absolut helper: %w", err)
     }
 
     if err := os.MkdirAll(tmpDir, 0o755); err != nil {
@@ -65,6 +56,40 @@ func RunHostsHelperElevated(ctx context.Context, helperExePath string, tmpDir st
         return fmt.Errorf("gagal menutup file daftar domain sementara: %w", err)
     }
 
+    return runHelperElevated(ctx, helperExePath, []string{"-action", "sync", "-domains-file", tmpPath})
+}
+
+// RunTrustCAElevated memasang sertifikat Root CA lokal ke Windows Trusted Root Store via UAC.
+func RunTrustCAElevated(ctx context.Context, helperExePath string, certPath string) error {
+    if !fileExists(certPath) {
+        return fmt.Errorf("file sertifikat Root CA tidak ditemukan di %s", certPath)
+    }
+    absCert, err := filepath.Abs(certPath)
+    if err != nil {
+        return fmt.Errorf("gagal menyelesaikan path absolut sertifikat: %w", err)
+    }
+
+    return runHelperElevated(ctx, helperExePath, []string{"-action", "trust-ca", "-cert-file", absCert})
+}
+
+// RunUntrustCAElevated menghapus sertifikat Root CA lokal dari Windows Trusted Root Store via UAC.
+func RunUntrustCAElevated(ctx context.Context, helperExePath string, commonName string) error {
+    if strings.TrimSpace(commonName) == "" {
+        return errors.New("CommonName Root CA tidak boleh kosong")
+    }
+    return runHelperElevated(ctx, helperExePath, []string{"-action", "untrust-ca", "-ca-name", commonName})
+}
+
+func runHelperElevated(ctx context.Context, helperExePath string, args []string) error {
+    if !fileExists(helperExePath) {
+        return fmt.Errorf("binary helper hosts tidak ditemukan di %s", helperExePath)
+    }
+
+    absHelper, err := filepath.Abs(helperExePath)
+    if err != nil {
+        return fmt.Errorf("gagal menyelesaikan path absolut helper: %w", err)
+    }
+
     runCtx := ctx
     var cancel context.CancelFunc
     if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -72,10 +97,15 @@ func RunHostsHelperElevated(ctx context.Context, helperExePath string, tmpDir st
         defer cancel()
     }
 
+    quotedArgs := make([]string, 0, len(args))
+    for _, arg := range args {
+        quotedArgs = append(quotedArgs, formatPSArgLiteral(arg))
+    }
+
     psScript := fmt.Sprintf(
-        "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath '%s' -ArgumentList @('-action','sync','-domains-file','%s') -Verb RunAs -PassThru -Wait; exit $p.ExitCode } catch { [Console]::Error.WriteLine($_.Exception.Message); exit %d }",
+        "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath '%s' -ArgumentList @(%s) -Verb RunAs -PassThru -Wait; exit $p.ExitCode } catch { [Console]::Error.WriteLine($_.Exception.Message); exit %d }",
         escapePowerShellSingleQuote(absHelper),
-        escapePowerShellSingleQuote(tmpPath),
+        strings.Join(quotedArgs, ","),
         uacCancelledCode,
     )
 
@@ -104,6 +134,14 @@ func RunHostsHelperElevated(ctx context.Context, helperExePath string, tmpDir st
 
     detail := strings.TrimSpace(string(output))
     return fmt.Errorf("lipl-hosts gagal dijalankan (%s): %w", detail, err)
+}
+
+// formatPSArgLiteral membungkus argumen dengan tanda kutip ganda di dalam kutip tunggal PowerShell
+// agar path Windows yang mengandung spasi tetap utuh saat diteruskan oleh Start-Process.
+func formatPSArgLiteral(value string) string {
+    escaped := strings.ReplaceAll(value, `"`, `\"`)
+    escaped = escapePowerShellSingleQuote(escaped)
+    return fmt.Sprintf(`'"%s"'`, escaped)
 }
 
 func escapePowerShellSingleQuote(value string) string {

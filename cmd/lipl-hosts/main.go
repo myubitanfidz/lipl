@@ -14,6 +14,7 @@ import (
     "syscall"
     "time"
 
+    "lipl/internal/ssl"
     "lipl/internal/vhost"
 )
 
@@ -23,42 +24,52 @@ const (
 )
 
 func main() {
-    action := flag.String("action", "sync", "aksi yang dijalankan (sync)")
+    action := flag.String("action", "sync", "aksi yang dijalankan (sync | trust-ca | untrust-ca)")
     domainsFile := flag.String("domains-file", "", "path file teks berisi daftar domain (satu per baris)")
     hostsFile := flag.String("hosts-file", vhost.DefaultWindowsHostsPath, "path target file hosts Windows")
+    certFile := flag.String("cert-file", "", "path file sertifikat Root CA (.crt) untuk dipasang ke Windows Root Store")
+    caName := flag.String("ca-name", ssl.RootCACommonName, "CommonName Root CA untuk penghapusan dari Windows Root Store")
     skipFlush := flag.Bool("skip-flush", false, "lewati pembersihan cache DNS (untuk pengujian)")
     flag.Parse()
 
-    if err := run(*action, *domainsFile, *hostsFile, *skipFlush); err != nil {
+    if err := run(*action, *domainsFile, *hostsFile, *certFile, *caName, *skipFlush); err != nil {
         fmt.Fprintf(os.Stderr, "lipl-hosts error: %v\n", err)
         os.Exit(1)
     }
 }
 
-func run(action, domainsFile, hostsFile string, skipFlush bool) error {
-    if action != "sync" {
+func run(action, domainsFile, hostsFile, certFile, caName string, skipFlush bool) error {
+    switch action {
+    case "sync":
+        if strings.TrimSpace(domainsFile) == "" {
+            return errors.New("flag -domains-file wajib diisi")
+        }
+        domains, err := readDomainsFile(domainsFile)
+        if err != nil {
+            return err
+        }
+        if err := vhost.SyncHostsFile(hostsFile, domains); err != nil {
+            return err
+        }
+        if !skipFlush {
+            if err := flushWindowsDNS(); err != nil {
+                return fmt.Errorf("file hosts diperbarui tetapi flush DNS gagal: %w", err)
+            }
+        }
+        return nil
+
+    case "trust-ca":
+        if strings.TrimSpace(certFile) == "" {
+            return errors.New("flag -cert-file wajib diisi untuk aksi trust-ca")
+        }
+        return ssl.TrustCertInWindowsStore(certFile)
+
+    case "untrust-ca":
+        return ssl.UntrustCertInWindowsStore(caName)
+
+    default:
         return fmt.Errorf("aksi %q tidak dikenali", action)
     }
-    if strings.TrimSpace(domainsFile) == "" {
-        return errors.New("flag -domains-file wajib diisi")
-    }
-
-    domains, err := readDomainsFile(domainsFile)
-    if err != nil {
-        return err
-    }
-
-    if err := vhost.SyncHostsFile(hostsFile, domains); err != nil {
-        return err
-    }
-
-    if !skipFlush {
-        if err := flushWindowsDNS(); err != nil {
-            return fmt.Errorf("file hosts diperbarui tetapi flush DNS gagal: %w", err)
-        }
-    }
-
-    return nil
 }
 
 func readDomainsFile(path string) ([]string, error) {

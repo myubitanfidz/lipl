@@ -184,6 +184,40 @@ func (r *Registry) Relocate(id string, newRootPath string) (Project, error) {
     return updated, nil
 }
 
+// SetSSL mengaktifkan atau menonaktifkan status HTTPS untuk satu proyek pada Registry.
+func (r *Registry) SetSSL(id string, enabled bool) (Project, error) {
+    r.mu.Lock()
+    defer r.mu.Unlock()
+
+    targetIdx := -1
+    for i, existing := range r.projects {
+        if existing.ID == id {
+            targetIdx = i
+            break
+        }
+    }
+    if targetIdx == -1 {
+        return Project{}, fmt.Errorf("proyek dengan ID %q tidak ditemukan", id)
+    }
+
+    previous := r.projects[targetIdx]
+    if previous.SSLEnabled == enabled {
+        return previous, nil
+    }
+
+    updated := previous
+    updated.SSLEnabled = enabled
+    updated.UpdatedAt = time.Now().UTC()
+
+    r.projects[targetIdx] = updated
+    if err := r.saveLocked(); err != nil {
+        r.projects[targetIdx] = previous
+        return Project{}, err
+    }
+
+    return updated, nil
+}
+
 // Remove menghapus proyek dari Registry berdasarkan ID dan mengembalikan data yang terhapus.
 func (r *Registry) Remove(id string) (Project, error) {
     r.mu.Lock()
@@ -222,6 +256,19 @@ func (r *Registry) Get(id string) (Project, bool) {
 
     for _, existing := range r.projects {
         if existing.ID == id {
+            return existing, true
+        }
+    }
+    return Project{}, false
+}
+
+// FindByDomain mencari proyek berdasarkan nama domain (tidak peka huruf besar/kecil).
+func (r *Registry) FindByDomain(domain string) (Project, bool) {
+    r.mu.Lock()
+    defer r.mu.Unlock()
+
+    for _, existing := range r.projects {
+        if strings.EqualFold(existing.Domain, domain) {
             return existing, true
         }
     }

@@ -56,7 +56,6 @@ func TestSyncHostsContentPreservesManualEntries(t *testing.T) {
         }
     }
 
-    // Pembaruan dengan daftar domain kosong harus menghapus blok LIPL saja, bukan entri manual.
     cleared, err := SyncHostsContent(firstPass, nil)
     if err != nil {
         t.Fatalf("SyncHostsContent kosong gagal: %v", err)
@@ -131,7 +130,6 @@ func TestRegistryAddDetectLaravelAndRelocate(t *testing.T) {
         t.Fatalf("documentRoot Laravel seharusnya mengarah ke folder public: dapat %q", project.DocumentRoot)
     }
 
-    // Simulasikan pemindahan proyek ke folder lain lewat fitur Relocate UI.
     relocatedDir := filepath.Join(baseDir, "drive_e", "uks-moved")
     if err := os.MkdirAll(relocatedDir, 0o755); err != nil {
         t.Fatalf("gagal membuat folder relokasi: %v", err)
@@ -151,21 +149,26 @@ func TestRegistryAddDetectLaravelAndRelocate(t *testing.T) {
         t.Fatalf("Relocate seharusnya memperbarui documentRoot & framework: %+v", moved)
     }
 
-    // Pastikan data tersimpan permanen di disk.
+    sslUpdated, err := reg.SetSSL(project.ID, true)
+    if err != nil || !sslUpdated.SSLEnabled {
+        t.Fatalf("SetSSL(true) gagal: %+v (%v)", sslUpdated, err)
+    }
+
     reloaded, err := NewRegistry(registryPath)
     if err != nil {
         t.Fatalf("gagal memuat ulang Registry: %v", err)
     }
     got, ok := reloaded.Get(project.ID)
-    if !ok || got.RootPath != relocatedDir {
+    if !ok || got.RootPath != relocatedDir || !got.SSLEnabled {
         t.Fatalf("proyek setelah reload tidak cocok: %+v", got)
     }
 }
 
-func TestNginxGeneratorSyncAndPreserveCustomConfig(t *testing.T) {
+func TestNginxGeneratorSyncHTTPAndHTTPS(t *testing.T) {
     baseDir := t.TempDir()
     sitesDir := filepath.Join(baseDir, "etc", "nginx", "sites-enabled")
     confDir := filepath.Join(baseDir, "etc", "nginx")
+    sslDir := filepath.Join(baseDir, "etc", "ssl")
 
     if err := os.MkdirAll(sitesDir, 0o755); err != nil {
         t.Fatalf("gagal membuat sites-enabled uji: %v", err)
@@ -183,7 +186,9 @@ func TestNginxGeneratorSyncAndPreserveCustomConfig(t *testing.T) {
     gen, err := NewNginxGenerator(NginxGeneratorConfig{
         SitesEnabledDir: sitesDir,
         NginxConfDir:    confDir,
+        SSLDir:          sslDir,
         HTTPPort:        80,
+        HTTPSPort:       443,
     })
     if err != nil {
         t.Fatalf("gagal membuat NginxGenerator: %v", err)
@@ -197,6 +202,7 @@ func TestNginxGeneratorSyncAndPreserveCustomConfig(t *testing.T) {
             RootPath:     filepath.Join(baseDir, "app"),
             DocumentRoot: filepath.Join(baseDir, "app", "public"),
             Framework:    FrameworkLaravel,
+            SSLEnabled:   true,
             AutoManaged:  true,
         },
     }
@@ -212,12 +218,16 @@ func TestNginxGeneratorSyncAndPreserveCustomConfig(t *testing.T) {
     }
     content := string(raw)
     for _, expected := range []string{
-        "server_name app.test *.app.test;",
+        "return 301 https://$host$request_uri;",
+        "listen 127.0.0.1:443 ssl;",
+        "http2 on;",
+        "app.test.crt",
+        "app.test.key",
+        "fastcgi_param HTTPS on;",
         "fastcgi_pass lipl_php_pool;",
-        "try_files $uri $uri/ /index.php?$query_string;",
     } {
         if !strings.Contains(content, expected) {
-            t.Fatalf("vhost tidak memuat %q:\n%s", expected, content)
+            t.Fatalf("vhost HTTPS tidak memuat %q:\n%s", expected, content)
         }
     }
 

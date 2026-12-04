@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { formatError, liplApi } from "../lib/wailsBridge";
-import type { Project } from "../types/lipl";
+import type { Project, SSLStatus } from "../types/lipl";
 
 interface ProjectsViewProps {
   droppedPaths: string[];
@@ -16,22 +16,27 @@ export function ProjectsView({
   onNotify,
 }: ProjectsViewProps) {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [sslStatus, setSSLStatus] = useState<SSLStatus | null>(null);
   const [customDomain, setCustomDomain] = useState("");
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
 
-  const loadProjects = useCallback(async () => {
+  const loadData = useCallback(async () => {
     try {
-      const list = await liplApi.ListProjects();
+      const [list, ssl] = await Promise.all([
+        liplApi.ListProjects(),
+        liplApi.GetSSLStatus(),
+      ]);
       setProjects(list);
+      setSSLStatus(ssl);
     } catch (err) {
       onNotify("err", formatError(err));
     }
   }, [onNotify]);
 
   useEffect(() => {
-    void loadProjects();
-  }, [loadProjects]);
+    void loadData();
+  }, [loadData]);
 
   const registerFolder = useCallback(
     async (folderPath: string, domainOverride: string) => {
@@ -56,7 +61,6 @@ export function ProjectsView({
     [onNotify, onRefreshDashboard]
   );
 
-  // Tangkap folder yang dijatuhkan dari Windows Explorer via event Wails OnFileDrop.
   useEffect(() => {
     if (droppedPaths.length === 0) {
       return;
@@ -75,6 +79,49 @@ export function ProjectsView({
       await registerFolder(folder, customDomain.trim());
     } catch (err) {
       onNotify("err", formatError(err));
+    }
+  };
+
+  const handleTrustRootCA = async () => {
+    setBusy(true);
+    try {
+      const next = await liplApi.TrustLocalRootCA();
+      setSSLStatus(next);
+      if (next.rootTrusted) {
+        onNotify("ok", "Root CA lokal lipl berhasil dipasang ke Windows Trusted Root Store.");
+      } else {
+        onNotify("warn", "Root CA tercetak, tetapi belum terdeteksi di Windows Root Store.");
+      }
+    } catch (err) {
+      onNotify("err", formatError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleSSL = async (project: Project) => {
+    setBusy(true);
+    try {
+      const nextEnabled = !project.sslEnabled;
+      const res = await liplApi.ToggleProjectSSL(project.id, nextEnabled);
+      setProjects(res.projects);
+      const updatedSSL = await liplApi.GetSSLStatus();
+      setSSLStatus(updatedSSL);
+
+      if (res.warning) {
+        onNotify("warn", res.warning);
+      } else {
+        onNotify(
+          "ok",
+          nextEnabled
+            ? `HTTPS aktif untuk https://${project.domain}`
+            : `HTTPS dinonaktifkan untuk http://${project.domain}`
+        );
+      }
+    } catch (err) {
+      onNotify("err", formatError(err));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -138,7 +185,7 @@ export function ProjectsView({
         <div>
           <h2 className="page-title">Proyek Lintas Drive</h2>
           <p className="page-desc">
-            Tarik folder proyek dari partisi mana saja ke jendela ini untuk auto virtual host .test.
+            Tarik folder proyek dari partisi mana saja untuk auto virtual host .test dan HTTPS lokal.
           </p>
         </div>
 
@@ -159,6 +206,40 @@ export function ProjectsView({
           >
             Pilih Folder Proyek
           </button>
+        </div>
+      </div>
+
+      <div className={`banner ${sslStatus?.rootTrusted ? "banner-info" : "banner-warn"}`}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div>
+            <strong>Auto-SSL Lokal (Native x509): </strong>
+            {sslStatus?.rootTrusted ? (
+              <span>Root CA sudah dipercaya Windows. HTTPS proyek tampil hijau di browser.</span>
+            ) : (
+              <span>
+                Root CA belum dipasang ke Windows Root Store. Pasang sekali agar browser percaya
+                sertifikat <span className="mono">https://*.test</span>.
+              </span>
+            )}
+          </div>
+          {!sslStatus?.rootTrusted && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={busy}
+              onClick={handleTrustRootCA}
+            >
+              Pasang Root CA ke Windows
+            </button>
+          )}
         </div>
       </div>
 
@@ -202,12 +283,20 @@ export function ProjectsView({
             <div className="card" key={project.id}>
               <div className="card-top">
                 <div>
-                  <h3 className="card-title">{project.domain}</h3>
+                  <h3 className="card-title">
+                    {project.sslEnabled ? "https://" : "http://"}
+                    {project.domain}
+                  </h3>
                   <div className="mono muted" style={{ marginTop: 2 }}>
                     {project.rootPath}
                   </div>
                 </div>
-                <span className="pill pill-ok">{project.framework}</span>
+                <div className="btn-row">
+                  <span className={`pill ${project.sslEnabled ? "pill-ok" : "pill-muted"}`}>
+                    {project.sslEnabled ? "HTTPS" : "HTTP"}
+                  </span>
+                  <span className="pill pill-ok">{project.framework}</span>
+                </div>
               </div>
 
               <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>
@@ -225,6 +314,14 @@ export function ProjectsView({
                   }
                 >
                   Buka Browser
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${project.sslEnabled ? "" : "btn-success"}`}
+                  disabled={busy}
+                  onClick={() => handleToggleSSL(project)}
+                >
+                  {project.sslEnabled ? "Matikan HTTPS" : "Aktifkan HTTPS"}
                 </button>
                 <button
                   type="button"

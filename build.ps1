@@ -15,6 +15,11 @@ foreach ($tool in @("go", "wails", "npm")) {
     }
 }
 
+$running = Get-Process -Name "lipl" -ErrorAction SilentlyContinue
+if ($running) {
+    throw "lipl.exe masih aktif di latar belakang. Tutup dulu lewat Keluar Aplikasi atau System Tray agar file executable dapat diperbarui."
+}
+
 if (-not $SkipTests) {
     Write-Host "[1/4] Menjalankan seluruh pengujian Go (go test ./...)..." -ForegroundColor Cyan
     go test ./...
@@ -25,8 +30,8 @@ if (-not $SkipTests) {
     Write-Host "[1/4] Melewati pengujian (-SkipTests aktif)." -ForegroundColor Yellow
 }
 
-Write-Host "[2/4] Membangun aplikasi utama lipl.exe dengan Wails..." -ForegroundColor Cyan
-wails build -clean -ldflags "-s -w"
+Write-Host "[2/4] Membangun aplikasi utama lipl.exe (tanpa menghapus build\bin\runtime)..." -ForegroundColor Cyan
+wails build -ldflags "-s -w"
 if ($LASTEXITCODE -ne 0) {
     throw "wails build gagal."
 }
@@ -72,7 +77,6 @@ if ($InitPortableLayout) {
 $mainSizeMB = [Math]::Round((Get-Item $mainExe).Length / 1MB, 2)
 $hostsSizeMB = [Math]::Round((Get-Item $hostsExe).Length / 1MB, 2)
 
-Write-Host "`nBuild produksi lipl selesai:" -ForegroundColor Green
+Write-Host "`nBuild produksi lipl selesai (folder build\bin\runtime tetap terjaga):" -ForegroundColor Green
 Write-Host ("  - {0} ({1} MB)" -f $mainExe, $mainSizeMB)
 Write-Host ("  - {0} ({1} MB)" -f $hostsExe, $hostsSizeMB)
-Write-Host "`nTip: Jalankan '.\build.ps1 -InitPortableLayout' jika ingin langsung membuat kerangka folder runtime di dalam build\bin." -ForegroundColor Gray

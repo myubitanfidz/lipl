@@ -5,6 +5,7 @@ package main
 import (
     "os"
     "path/filepath"
+    "strings"
     "testing"
 )
 
@@ -25,7 +26,6 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
         t.Fatalf("dashboard seharusnya belum Ready saat binary runtime kosong")
     }
 
-    // Buat proyek Laravel uji di luar folder runtime (simulasi lintas drive/folder).
     projectDir := filepath.Join(baseDir, "projects", "portal-uks")
     if err := os.MkdirAll(filepath.Join(projectDir, "public"), 0o755); err != nil {
         t.Fatalf("gagal membuat folder proyek uji: %v", err)
@@ -50,7 +50,24 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
         t.Fatalf("file vhost %s seharusnya terbentuk: %v", vhostFile, err)
     }
 
-    // Uji relokasi proyek ke folder baru.
+    // Uji aktivasi HTTPS mencetak sertifikat domain dan memperbarui vhost Nginx ke port 443.
+    sslRes, err := app.ToggleProjectSSL(addRes.Project.ID, true)
+    if err != nil {
+        t.Fatalf("ToggleProjectSSL(true) gagal: %v", err)
+    }
+    if sslRes.Project == nil || !sslRes.Project.SSLEnabled {
+        t.Fatalf("proyek seharusnya berstatus SSLEnabled=true")
+    }
+
+    certFile := filepath.Join(runtimeRoot, "etc", "ssl", "portal-uks.test.crt")
+    if _, err := os.Stat(certFile); err != nil {
+        t.Fatalf("sertifikat domain %s seharusnya terbentuk: %v", certFile, err)
+    }
+    vhostRaw, err := os.ReadFile(vhostFile)
+    if err != nil || !strings.Contains(string(vhostRaw), "listen 127.0.0.1:443 ssl;") {
+        t.Fatalf("vhost HTTPS belum memuat listen SSL:\n%s", string(vhostRaw))
+    }
+
     movedDir := filepath.Join(baseDir, "moved", "portal-uks-v2")
     if err := os.MkdirAll(movedDir, 0o755); err != nil {
         t.Fatalf("gagal membuat folder relokasi: %v", err)
@@ -63,7 +80,6 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
         t.Fatalf("RootPath setelah relokasi tidak cocok: %s", relocRes.Project.RootPath)
     }
 
-    // Uji pembacaan & pengosongan log melalui binding App.
     logFile := filepath.Join(runtimeRoot, "logs", "nginx-error.log")
     if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
         t.Fatalf("gagal membuat folder logs: %v", err)
@@ -80,7 +96,6 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
         t.Fatalf("ClearLog gagal: %v", err)
     }
 
-    // Hapus proyek dan pastikan vhost ikut dibersihkan.
     if _, err := app.RemoveProject(addRes.Project.ID); err != nil {
         t.Fatalf("RemoveProject gagal: %v", err)
     }

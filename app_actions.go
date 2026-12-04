@@ -17,6 +17,7 @@ import (
     "lipl/internal/config"
     "lipl/internal/core"
     "lipl/internal/drivers"
+    "lipl/internal/ssl"
     "lipl/internal/sys"
     "lipl/internal/vhost"
 )
@@ -24,11 +25,11 @@ import (
 // ProjectSyncResult dikembalikan setiap kali daftar proyek berubah agar UI tahu
 // apakah file hosts dan reload Nginx berhasil atau ada catatan peringatan.
 type ProjectSyncResult struct {
-    Project      *vhost.Project  `json:"project,omitempty"`
-    Projects     []vhost.Project `json:"projects"`
-    HostsSynced  bool            `json:"hostsSynced"`
-    NginxReload  bool            `json:"nginxReloaded"`
-    Warning      string          `json:"warning,omitempty"`
+    Project     *vhost.Project  `json:"project,omitempty"`
+    Projects    []vhost.Project `json:"projects"`
+    HostsSynced bool            `json:"hostsSynced"`
+    NginxReload bool            `json:"nginxReloaded"`
+    Warning     string          `json:"warning,omitempty"`
 }
 
 // DatabaseOverview menyediakan informasi koneksi MySQL dan ketersediaan Adminer.
@@ -75,6 +76,88 @@ type LogContent struct {
     SourceID string   `json:"sourceId"`
     Path     string   `json:"path"`
     Lines    []string `json:"lines"`
+}
+
+// GetSSLStatus mengembalikan status Root CA lokal dan kepercayaannya pada Windows.
+func (a *App) GetSSLStatus() (ssl.Status, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return ssl.Status{}, a.initErr
+    }
+    return a.sslMgr.Status(), nil
+}
+
+// TrustLocalRootCA mencetak Root CA lokal bila belum ada, lalu memasangnya
+// ke Windows Trusted Root Store melalui dialog UAC lipl-hosts.exe.
+func (a *App) TrustLocalRootCA() (ssl.Status, error) {
+    a.mu.Lock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.mu.Unlock()
+        return ssl.Status{}, err
+    }
+    pair, err := a.sslMgr.EnsureRootCA()
+    helperPath := a.findHostsHelperPath()
+    a.mu.Unlock()
+
+    if err != nil {
+        return ssl.Status{}, err
+    }
+    if helperPath == "" {
+        return ssl.Status{}, errors.New("lipl-hosts.exe tidak ditemukan; bangun ulang dengan build.ps1")
+    }
+
+    ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+    err = vhost.RunTrustCAElevated(ctx, helperPath, pair.CertPath)
+    cancel()
+    if err != nil {
+        return ssl.Status{}, err
+    }
+
+    return a.GetSSLStatus()
+}
+
+// ToggleProjectSSL mengaktifkan atau menonaktifkan HTTPS untuk satu proyek,
+// mencetak sertifikat leaf otomatis, memperbarui vhost Nginx, dan reload tanpa memicu UAC.
+func (a *App) ToggleProjectSSL(id string, enabled bool) (ProjectSyncResult, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return ProjectSyncResult{}, a.initErr
+    }
+
+    project, ok := a.registry.Get(id)
+    if !ok {
+        return ProjectSyncResult{}, fmt.Errorf("proyek dengan ID %q tidak ditemukan", id)
+    }
+
+    if enabled {
+        if _, err := a.sslMgr.EnsureDomainCert(project.Domain); err != nil {
+            return ProjectSyncResult{}, err
+        }
+    }
+
+    updated, err := a.registry.SetSSL(id, enabled)
+    if err != nil {
+        return ProjectSyncResult{}, err
+    }
+
+    result := a.syncVHostsOnlyLocked()
+    result.Project = &updated
+
+    if enabled && !a.sslMgr.Status().RootTrusted {
+        note := "HTTPS aktif pada Nginx, tetapi Root CA belum dipasang ke Windows (klik Pasang Root CA agar browser tidak menampilkan peringatan)"
+        if result.Warning != "" {
+            result.Warning += " | " + note
+        } else {
+            result.Warning = note
+        }
+    }
+
+    return result, nil
 }
 
 // ListProjects mengembalikan seluruh proyek yang terdaftar lintas folder/drive.
@@ -171,7 +254,7 @@ func (a *App) SyncAllVHostsAndHosts() (ProjectSyncResult, error) {
     return a.syncVHostsAndHostsLocked(), nil
 }
 
-// OpenProjectInBrowser membuka domain proyek di browser default Windows.
+// OpenProjectInBrowser membuka domain proyek di browser default Windows dengan skema HTTP atau HTTPS.
 func (a *App) OpenProjectInBrowser(domain string) error {
     if err := vhost.ValidateDomain(domain); err != nil {
         return err
@@ -179,12 +262,27 @@ func (a *App) OpenProjectInBrowser(domain string) error {
 
     a.mu.Lock()
     httpPort := a.cfg.Ports.HTTP
+    httpsPort := a.cfg.Ports.HTTPS
     ctx := a.ctx
+    sslEnabled := false
+    if a.registry != nil {
+        if project, found := a.registry.FindByDomain(domain); found {
+            sslEnabled = project.SSLEnabled
+        }
+    }
     a.mu.Unlock()
 
-    url := fmt.Sprintf("http://%s", domain)
-    if httpPort != 80 && httpPort > 0 {
-        url = fmt.Sprintf("http://%s:%d", domain, httpPort)
+    var url string
+    if sslEnabled {
+        url = fmt.Sprintf("https://%s", domain)
+        if httpsPort != 443 && httpsPort > 0 {
+            url = fmt.Sprintf("https://%s:%d", domain, httpsPort)
+        }
+    } else {
+        url = fmt.Sprintf("http://%s", domain)
+        if httpPort != 80 && httpPort > 0 {
+            url = fmt.Sprintf("http://%s:%d", domain, httpPort)
+        }
     }
 
     if ctx != nil {
@@ -480,11 +578,10 @@ func (a *App) FreeConflictingPort(port int) error {
     return core.FreePort(port)
 }
 
-func (a *App) syncVHostsAndHostsLocked() ProjectSyncResult {
+func (a *App) syncVHostsOnlyLocked() ProjectSyncResult {
     projects := a.registry.List()
     warnings := make([]string, 0)
     reloaded := false
-    hostsSynced := false
 
     if err := a.vhostGen.SyncAll(projects); err != nil {
         warnings = append(warnings, fmt.Sprintf("Generator vhost Nginx gagal: %v", err))
@@ -496,6 +593,23 @@ func (a *App) syncVHostsAndHostsLocked() ProjectSyncResult {
         }
     }
 
+    return ProjectSyncResult{
+        Projects:    projects,
+        HostsSynced: true,
+        NginxReload: reloaded,
+        Warning:     strings.Join(warnings, " | "),
+    }
+}
+
+func (a *App) syncVHostsAndHostsLocked() ProjectSyncResult {
+    result := a.syncVHostsOnlyLocked()
+    result.HostsSynced = false
+
+    warnings := make([]string, 0, 2)
+    if result.Warning != "" {
+        warnings = append(warnings, result.Warning)
+    }
+
     helperPath := a.findHostsHelperPath()
     if helperPath == "" {
         warnings = append(warnings, "lipl-hosts.exe belum tersedia; vhost Nginx tersimpan namun file hosts belum diperbarui")
@@ -505,7 +619,7 @@ func (a *App) syncVHostsAndHostsLocked() ProjectSyncResult {
         cancel()
 
         if err == nil {
-            hostsSynced = true
+            result.HostsSynced = true
         } else if errors.Is(err, vhost.ErrUACCancelled) {
             warnings = append(warnings, "Elevasi UAC dibatalkan; klik Sinkronkan Hosts nanti untuk memperbarui domain")
         } else {
@@ -513,12 +627,8 @@ func (a *App) syncVHostsAndHostsLocked() ProjectSyncResult {
         }
     }
 
-    return ProjectSyncResult{
-        Projects:    projects,
-        HostsSynced: hostsSynced,
-        NginxReload: reloaded,
-        Warning:     strings.Join(warnings, " | "),
-    }
+    result.Warning = strings.Join(warnings, " | ")
+    return result
 }
 
 func (a *App) findLogSource(sourceID string) (LogSource, bool) {

@@ -12,14 +12,17 @@ const (
     autoConfigPrefix    = "auto."
     autoConfigSuffix    = ".conf"
     defaultHTTPVHost    = 80
+    defaultHTTPSVHost   = 443
     defaultPHPPoolAlias = "lipl_php_pool"
 )
 
-// NginxGeneratorConfig menentukan lokasi direktori sites-enabled dan fastcgi_params.
+// NginxGeneratorConfig menentukan lokasi direktori sites-enabled, SSL, dan port aktif.
 type NginxGeneratorConfig struct {
     SitesEnabledDir string
     NginxConfDir    string
+    SSLDir          string
     HTTPPort        int
+    HTTPSPort       int
     UpstreamName    string
 }
 
@@ -39,6 +42,9 @@ func NewNginxGenerator(cfg NginxGeneratorConfig) (*NginxGenerator, error) {
     }
     if cfg.HTTPPort <= 0 {
         cfg.HTTPPort = defaultHTTPVHost
+    }
+    if cfg.HTTPSPort <= 0 {
+        cfg.HTTPSPort = defaultHTTPSVHost
     }
     if strings.TrimSpace(cfg.UpstreamName) == "" {
         cfg.UpstreamName = defaultPHPPoolAlias
@@ -82,7 +88,7 @@ func (g *NginxGenerator) SyncAll(projects []Project) error {
     return g.removeStaleAutoConfigs(expectedFiles)
 }
 
-// RenderProjectConfig menyusun isi file virtual host Nginx untuk satu proyek.
+// RenderProjectConfig menyusun isi file virtual host Nginx (HTTP atau HTTPS) untuk satu proyek.
 func (g *NginxGenerator) RenderProjectConfig(project Project) (string, error) {
     if err := ValidateDomain(project.Domain); err != nil {
         return "", fmt.Errorf("domain proyek %q tidak valid: %w", project.Name, err)
@@ -98,6 +104,10 @@ func (g *NginxGenerator) RenderProjectConfig(project Project) (string, error) {
     tryFilesRule := "try_files $uri $uri/ /index.php?$query_string;"
     if strings.EqualFold(project.Framework, FrameworkStatic) {
         tryFilesRule = "try_files $uri $uri/ =404;"
+    }
+
+    if project.SSLEnabled {
+        return g.renderHTTPSConfig(project, docRoot, tryFilesRule, fastCGIParams)
     }
 
     return fmt.Sprintf(`# Dihasilkan otomatis oleh lipl. Hapus awalan "auto." pada nama file ini jika ingin mengedit manual.
@@ -129,6 +139,74 @@ server {
         project.Domain,
         project.Domain,
         docRoot,
+        tryFilesRule,
+        g.cfg.UpstreamName,
+        fastCGIParams,
+    ), nil
+}
+
+func (g *NginxGenerator) renderHTTPSConfig(project Project, docRoot, tryFilesRule, fastCGIParams string) (string, error) {
+    if strings.TrimSpace(g.cfg.SSLDir) == "" {
+        return "", errors.New("SSLDir belum dikonfigurasi pada NginxGenerator")
+    }
+
+    certPath := filepath.ToSlash(filepath.Join(g.cfg.SSLDir, project.Domain+".crt"))
+    keyPath := filepath.ToSlash(filepath.Join(g.cfg.SSLDir, project.Domain+".key"))
+
+    redirectTarget := "https://$host$request_uri"
+    if g.cfg.HTTPSPort != defaultHTTPSVHost {
+        redirectTarget = fmt.Sprintf("https://$host:%d$request_uri", g.cfg.HTTPSPort)
+    }
+
+    return fmt.Sprintf(`# Dihasilkan otomatis oleh lipl (HTTPS aktif). Hapus awalan "auto." jika ingin mengedit manual.
+server {
+    listen 127.0.0.1:%d;
+    server_name %s *.%s;
+    return 301 %s;
+}
+
+server {
+    listen 127.0.0.1:%d ssl;
+    http2 on;
+    server_name %s *.%s;
+    root "%s";
+    index index.php index.html index.htm;
+    charset utf-8;
+
+    ssl_certificate     "%s";
+    ssl_certificate_key "%s";
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    location / {
+        %s
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        fastcgi_pass %s;
+        fastcgi_index index.php;
+        include "%s";
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param HTTPS on;
+    }
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+}
+`,
+        g.cfg.HTTPPort,
+        project.Domain,
+        project.Domain,
+        redirectTarget,
+        g.cfg.HTTPSPort,
+        project.Domain,
+        project.Domain,
+        docRoot,
+        certPath,
+        keyPath,
         tryFilesRule,
         g.cfg.UpstreamName,
         fastCGIParams,

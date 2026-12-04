@@ -58,6 +58,13 @@ export interface SetupReport {
   steps: SetupStepResult[];
 }
 
+export interface SSLStatus {
+  rootExists: boolean;
+  rootTrusted: boolean;
+  rootCertPath: string;
+  commonName: string;
+}
+
 export interface Project {
   id: string;
   name: string;

@@ -18,6 +18,7 @@ import (
     "lipl/internal/core"
     "lipl/internal/drivers"
     "lipl/internal/setup"
+    "lipl/internal/ssl"
     "lipl/internal/sys"
     "lipl/internal/vhost"
 )
@@ -55,6 +56,7 @@ type App struct {
     mysql       *drivers.MySQLDriver
     registry    *vhost.Registry
     vhostGen    *vhost.NginxGenerator
+    sslMgr      *ssl.Manager
     tray        *sys.Tray
     quitting    atomic.Bool
     initErr     error
@@ -91,8 +93,6 @@ func (a *App) startup(ctx context.Context) {
     })
 }
 
-// beforeClose menyembunyikan jendela ke System Tray saat tombol X diklik jika
-// preferensi MinimizeToTray aktif dan pengguna belum meminta keluar penuh.
 func (a *App) beforeClose(ctx context.Context) bool {
     if a.quitting.Load() {
         return false
@@ -186,10 +186,19 @@ func (a *App) initializeLocked() error {
     }
     a.registry = reg
 
+    sslDir := filepath.Join(a.paths.EtcDir, "ssl")
+    sslMgr, err := ssl.NewManager(sslDir)
+    if err != nil {
+        return err
+    }
+    a.sslMgr = sslMgr
+
     gen, err := vhost.NewNginxGenerator(vhost.NginxGeneratorConfig{
         SitesEnabledDir: a.paths.NginxSitesEnabledDir(),
         NginxConfDir:    a.paths.NginxConfDir(),
+        SSLDir:          sslDir,
         HTTPPort:        a.cfg.Ports.HTTP,
+        HTTPSPort:       a.cfg.Ports.HTTPS,
     })
     if err != nil {
         return err
