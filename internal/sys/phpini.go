@@ -228,18 +228,73 @@ func SetPHPExtension(iniPath string, extName string, enabled bool) error {
         return err
     }
 
-    if enabled {
-        if _, err := EnsureExtensionDir(iniPath); err != nil {
-            return err
-        }
-    }
-
     raw, err := os.ReadFile(iniPath)
     if err != nil {
         return fmt.Errorf("gagal membaca php.ini %s: %w", iniPath, err)
     }
 
     lines, sep := splitLinesPreserveEnding(string(raw))
+    changed := false
+    if enabled {
+        lines, changed = ensureExtensionDirLines(lines)
+    }
+
+    lines, extChanged := applyPHPExtensionLines(lines, normalized, enabled)
+    if extChanged {
+        changed = true
+    }
+
+    if !changed {
+        return nil
+    }
+
+    if err := writeTextAtomic(iniPath, strings.Join(lines, sep)); err != nil {
+        return fmt.Errorf("gagal menyimpan perubahan ekstensi %q ke php.ini: %w", normalized, err)
+    }
+    return nil
+}
+
+// EnableAvailableExtensions menyalakan daftar ekstensi standar hanya untuk ekstensi
+// yang file DLL-nya benar-benar tersedia di folder ext/ dalam 1x baca dan 1x tulis atomik.
+func EnableAvailableExtensions(iniPath string, phpDir string, names []string) ([]string, error) {
+    raw, err := os.ReadFile(iniPath)
+    if err != nil {
+        return nil, fmt.Errorf("gagal membaca php.ini %s: %w", iniPath, err)
+    }
+
+    lines, sep := splitLinesPreserveEnding(string(raw))
+    lines, changed := ensureExtensionDirLines(lines)
+
+    available := scanAvailableDLLs(phpDir)
+    enabledList := make([]string, 0, len(names))
+    for _, name := range names {
+        normalized := strings.ToLower(strings.TrimSpace(name))
+        if _, ok := available[normalized]; !ok {
+            continue
+        }
+        validName, err := validateExtensionName(normalized)
+        if err != nil {
+            return enabledList, err
+        }
+        var extChanged bool
+        lines, extChanged = applyPHPExtensionLines(lines, validName, true)
+        if extChanged {
+            changed = true
+        }
+        enabledList = append(enabledList, validName)
+    }
+
+    if !changed {
+        return enabledList, nil
+    }
+
+    if err := writeTextAtomic(iniPath, strings.Join(lines, sep)); err != nil {
+        return enabledList, fmt.Errorf("gagal menyimpan ekstensi php.ini: %w", err)
+    }
+    return enabledList, nil
+}
+
+func applyPHPExtensionLines(lines []string, normalized string, enabled bool) ([]string, bool) {
     matchedIndices := make([]int, 0)
     alreadyActive := false
 
@@ -294,37 +349,7 @@ func SetPHPExtension(iniPath string, extName string, enabled bool) error {
         }
     }
 
-    if !changed {
-        return nil
-    }
-
-    if err := writeTextAtomic(iniPath, strings.Join(lines, sep)); err != nil {
-        return fmt.Errorf("gagal menyimpan perubahan ekstensi %q ke php.ini: %w", normalized, err)
-    }
-    return nil
-}
-
-// EnableAvailableExtensions menyalakan daftar ekstensi standar hanya untuk ekstensi
-// yang file DLL-nya benar-benar tersedia di folder ext/.
-func EnableAvailableExtensions(iniPath string, phpDir string, names []string) ([]string, error) {
-    if _, err := EnsureExtensionDir(iniPath); err != nil {
-        return nil, err
-    }
-
-    available := scanAvailableDLLs(phpDir)
-    enabledList := make([]string, 0, len(names))
-    for _, name := range names {
-        normalized := strings.ToLower(strings.TrimSpace(name))
-        if _, ok := available[normalized]; !ok {
-            continue
-        }
-        if err := SetPHPExtension(iniPath, normalized, true); err != nil {
-            return enabledList, err
-        }
-        enabledList = append(enabledList, normalized)
-    }
-
-    return enabledList, nil
+    return lines, changed
 }
 
 func scanAvailableDLLs(phpDir string) map[string]struct{} {

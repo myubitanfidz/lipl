@@ -202,3 +202,54 @@ func TestProcessManagerStartStopAndOrphanCleanup(t *testing.T) {
         t.Fatalf("hasil CleanupOrphans tidak sesuai: dapat %v, harap [orphan-ping]", cleaned)
     }
 }
+
+func TestProcessManagerStartBatchAndPIDStore(t *testing.T) {
+    tmpDir := t.TempDir()
+    pidFile := filepath.Join(tmpDir, "pids.json")
+    logFile := filepath.Join(tmpDir, "logs", "batch.log")
+
+    pm, err := NewProcessManager(pidFile)
+    if err != nil {
+        t.Fatalf("gagal membuat ProcessManager: %v", err)
+    }
+
+    specs := []ProcessSpec{
+        {ID: "batch-1", BinaryPath: "ping.exe", Args: []string{"-n", "20", "127.0.0.1"}, LogPath: logFile},
+        {ID: "batch-2", BinaryPath: "ping.exe", Args: []string{"-n", "20", "127.0.0.1"}, LogPath: logFile},
+        {ID: "batch-3", BinaryPath: "ping.exe", Args: []string{"-n", "20", "127.0.0.1"}, LogPath: logFile},
+    }
+    t.Cleanup(func() {
+        _ = pm.StopAll(5 * time.Second)
+    })
+
+    infos, err := pm.StartBatch(specs)
+    if err != nil {
+        t.Fatalf("StartBatch gagal: %v", err)
+    }
+    if len(infos) != 3 {
+        t.Fatalf("jumlah info batch seharusnya 3, dapat %d", len(infos))
+    }
+
+    reloaded, err := NewPIDStore(pidFile)
+    if err != nil {
+        t.Fatalf("gagal memuat ulang PIDStore: %v", err)
+    }
+    for i, sp := range specs {
+        if !infos[i].Running || infos[i].PID <= 0 || !pm.Status(sp.ID).Running {
+            t.Fatalf("proses %s belum aktif: %+v", sp.ID, infos[i])
+        }
+        rec, ok := reloaded.Get(sp.ID)
+        if !ok || rec.PID != infos[i].PID {
+            t.Fatalf("PIDStore tidak mencatat %s dengan PID %d: %+v (ok=%v)", sp.ID, infos[i].PID, rec, ok)
+        }
+    }
+
+    if err := pm.StopAll(5 * time.Second); err != nil {
+        t.Fatalf("StopAll gagal: %v", err)
+    }
+    for _, sp := range specs {
+        if pm.Status(sp.ID).Running {
+            t.Fatalf("proses %s seharusnya sudah berhenti", sp.ID)
+        }
+    }
+}

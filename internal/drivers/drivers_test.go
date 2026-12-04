@@ -6,6 +6,8 @@ import (
     "os"
     "path/filepath"
     "strings"
+    "sync"
+    "sync/atomic"
     "testing"
     "time"
 
@@ -315,5 +317,157 @@ func TestPHPDriverHealDeadWorkersPortConflictBackoff(t *testing.T) {
     driver.healDeadWorkers(states, t0.Add(19*time.Second))
     if states[0].conflictCount != 0 || !states[0].nextRetryAt.IsZero() {
         t.Fatalf("state backoff seharusnya ter-reset setelah worker aktif: %+v", states[0])
+    }
+}
+
+func TestPHPDriverHealDeadWorkersAbortsWhenStopClosed(t *testing.T) {
+    runtimeRoot := filepath.Join(t.TempDir(), "runtime")
+    paths := NewRuntimePaths(runtimeRoot)
+    pidFile := filepath.Join(paths.TmpDir, "pids.json")
+
+    pm, err := core.NewProcessManager(pidFile)
+    if err != nil {
+        t.Fatalf("gagal membuat ProcessManager: %v", err)
+    }
+
+    driver := NewPHPDriver(pm, PHPConfig{
+        Paths:       paths,
+        BasePort:    19401,
+        WorkerCount: 4,
+    })
+
+    stopCh := make(chan struct{})
+    var closeOnce sync.Once
+    var buildCalls atomic.Int64
+
+    driver.inspectPort = func(port int) (core.PortStatus, error) {
+        closeOnce.Do(func() { close(stopCh) })
+        return core.PortStatus{Port: port, InUse: false}, nil
+    }
+    driver.buildWorkerSpec = func(index int, port int) core.ProcessSpec {
+        buildCalls.Add(1)
+        return core.ProcessSpec{
+            ID:         workerProcessID(index),
+            BinaryPath: "ping.exe",
+            Args:       []string{"-n", "5", "127.0.0.1"},
+        }
+    }
+
+    states := make(map[int]*workerHealState, 4)
+    driver.healDeadWorkersWithStop(stopCh, states, time.Now())
+
+    if buildCalls.Load() != 0 {
+        t.Fatalf("buildWorkerSpec tidak boleh dipanggil setelah stopCh ditutup, terhitung %d", buildCalls.Load())
+    }
+    if pm.Status("php-cgi-1").Running {
+        t.Fatalf("worker php-cgi-1 tidak boleh menyala setelah stopCh ditutup")
+    }
+    store, err := core.NewPIDStore(pidFile)
+    if err != nil {
+        t.Fatalf("gagal membuka PIDStore: %v", err)
+    }
+    if len(store.All()) != 0 {
+        t.Fatalf("PIDStore seharusnya kosong, dapat %+v", store.All())
+    }
+}
+
+func TestPHPDriverStartStopReloadNoOrphanWorkers(t *testing.T) {
+    runtimeRoot := filepath.Join(t.TempDir(), "runtime")
+    paths := NewRuntimePaths(runtimeRoot)
+
+    if err := ensureDirs(paths.PHPCurrentDir()); err != nil {
+        t.Fatalf("gagal membuat folder php current uji: %v", err)
+    }
+    if err := os.WriteFile(filepath.Join(paths.PHPCurrentDir(), "php-cgi.exe"), []byte("stub"), 0o644); err != nil {
+        t.Fatalf("gagal membuat stub php-cgi.exe: %v", err)
+    }
+    if err := os.WriteFile(filepath.Join(paths.PHPCurrentDir(), "php.ini-development"), []byte("[PHP]\n"), 0o644); err != nil {
+        t.Fatalf("gagal membuat php.ini-development uji: %v", err)
+    }
+
+    pidFile := filepath.Join(paths.TmpDir, "pids.json")
+    pm, err := core.NewProcessManager(pidFile)
+    if err != nil {
+        t.Fatalf("gagal membuat ProcessManager: %v", err)
+    }
+
+    driver := NewPHPDriver(pm, PHPConfig{
+        Paths:         paths,
+        BasePort:      19501,
+        WorkerCount:   4,
+        CheckInterval: 10 * time.Millisecond,
+    })
+
+    var specBuilds atomic.Int64
+    driver.inspectPort = func(port int) (core.PortStatus, error) {
+        return core.PortStatus{Port: port, InUse: false}, nil
+    }
+    driver.buildWorkerSpec = func(index int, port int) core.ProcessSpec {
+        specBuilds.Add(1)
+        return core.ProcessSpec{
+            ID:         workerProcessID(index),
+            BinaryPath: "ping.exe",
+            Args:       []string{"-n", "25", "127.0.0.1"},
+            LogPath:    filepath.Join(paths.LogsDir, "php-cgi.log"),
+        }
+    }
+    t.Cleanup(func() {
+        _ = driver.Stop()
+    })
+
+    for cycle := 1; cycle <= 4; cycle++ {
+        if err := driver.Start(); err != nil {
+            t.Fatalf("siklus %d Start gagal: %v", cycle, err)
+        }
+        // Matikan 1 worker untuk memicu tick supervisor aktif selama transisi shutdown/reload.
+        _ = pm.Stop("php-cgi-2", 5*time.Second)
+        time.Sleep(25 * time.Millisecond)
+
+        if cycle%2 == 0 {
+            if err := driver.Reload(); err != nil {
+                t.Fatalf("siklus %d Reload gagal: %v", cycle, err)
+            }
+        }
+
+        if err := driver.Stop(); err != nil {
+            t.Fatalf("siklus %d Stop gagal: %v", cycle, err)
+        }
+        // Panggilan Stop kedua harus idempoten.
+        if err := driver.Stop(); err != nil {
+            t.Fatalf("siklus %d Stop kedua gagal: %v", cycle, err)
+        }
+
+        buildsAtStop := specBuilds.Load()
+        time.Sleep(60 * time.Millisecond)
+        if after := specBuilds.Load(); after != buildsAtStop {
+            t.Fatalf("siklus %d supervisor masih membuat worker setelah Stop(): before=%d after=%d", cycle, buildsAtStop, after)
+        }
+
+        if driver.Status().Running {
+            t.Fatalf("siklus %d driver masih berstatus Running setelah Stop()", cycle)
+        }
+        for i := 0; i < 4; i++ {
+            id := workerProcessID(i)
+            if pm.Status(id).Running {
+                t.Fatalf("siklus %d worker %s masih Running setelah Stop()", cycle, id)
+            }
+        }
+
+        var remaining []core.PIDRecord
+        deadline := time.Now().Add(500 * time.Millisecond)
+        for {
+            store, loadErr := core.NewPIDStore(pidFile)
+            if loadErr != nil {
+                t.Fatalf("siklus %d gagal membaca PIDStore: %v", cycle, loadErr)
+            }
+            remaining = store.All()
+            if len(remaining) == 0 || time.Now().After(deadline) {
+                break
+            }
+            time.Sleep(20 * time.Millisecond)
+        }
+        if len(remaining) != 0 {
+            t.Fatalf("siklus %d pids.json masih menyisakan entri setelah Stop(): %+v", cycle, remaining)
+        }
     }
 }

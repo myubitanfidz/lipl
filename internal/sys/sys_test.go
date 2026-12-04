@@ -7,6 +7,7 @@ import (
     "path/filepath"
     "strings"
     "testing"
+    "time"
 )
 
 func TestMergePathEntriesPreservesUserPathsAndPrunesManaged(t *testing.T) {
@@ -251,5 +252,80 @@ func TestEnsurePHPDevDefaultsTunesDefaultsAndPreservesCustomAndOpcacheBlock(t *t
     afterCustom, _ := os.ReadFile(iniPath)
     if !strings.Contains(string(afterCustom), "upload_max_filesize = 256M") {
         t.Fatalf("nilai kustom upload_max_filesize hilang:\n%s", string(afterCustom))
+    }
+}
+
+func TestEnableAvailableExtensionsBatchWritePreservesCustomBlocks(t *testing.T) {
+    phpDir := t.TempDir()
+    extDir := filepath.Join(phpDir, "ext")
+    if err := os.MkdirAll(extDir, 0o755); err != nil {
+        t.Fatalf("gagal membuat folder ext: %v", err)
+    }
+    for _, dll := range []string{"php_curl.dll", "php_mbstring.dll", "php_pdo_mysql.dll"} {
+        if err := os.WriteFile(filepath.Join(extDir, dll), []byte("dll"), 0o644); err != nil {
+            t.Fatalf("gagal membuat stub %s: %v", dll, err)
+        }
+    }
+
+    iniPath := filepath.Join(phpDir, "php.ini")
+    initial := strings.Join([]string{
+        "[PHP]",
+        ";extension_dir = \"ext\"",
+        ";extension=curl",
+        ";extension=mbstring",
+        ";extension=imagick",
+        "; >>> LIPL_OPCACHE_TUNING",
+        "opcache.enable=1",
+        "opcache.memory_consumption=128",
+        "; <<< LIPL_OPCACHE_TUNING",
+    }, "\r\n") + "\r\n"
+
+    if err := os.WriteFile(iniPath, []byte(initial), 0o644); err != nil {
+        t.Fatalf("gagal menulis php.ini uji: %v", err)
+    }
+
+    enabled, err := EnableAvailableExtensions(iniPath, phpDir, []string{"curl", "mbstring", "pdo_mysql", "imagick"})
+    if err != nil {
+        t.Fatalf("EnableAvailableExtensions gagal: %v", err)
+    }
+    if len(enabled) != 3 {
+        t.Fatalf("jumlah ekstensi aktif seharusnya 3, dapat %v", enabled)
+    }
+
+    updatedRaw, err := os.ReadFile(iniPath)
+    if err != nil {
+        t.Fatalf("gagal membaca php.ini hasil: %v", err)
+    }
+    updated := string(updatedRaw)
+    for _, want := range []string{
+        `extension_dir = "ext"`,
+        "extension=curl",
+        "extension=mbstring",
+        "extension=pdo_mysql",
+        ";extension=imagick",
+        "; >>> LIPL_OPCACHE_TUNING",
+        "opcache.memory_consumption=128",
+        "; <<< LIPL_OPCACHE_TUNING",
+    } {
+        if !strings.Contains(updated, want) {
+            t.Fatalf("php.ini hasil batch tidak memuat %q:\n%s", want, updated)
+        }
+    }
+
+    infoBefore, err := os.Stat(iniPath)
+    if err != nil {
+        t.Fatalf("stat gagal: %v", err)
+    }
+    time.Sleep(25 * time.Millisecond)
+
+    if _, err := EnableAvailableExtensions(iniPath, phpDir, []string{"curl", "mbstring", "pdo_mysql", "imagick"}); err != nil {
+        t.Fatalf("pemanggilan kedua EnableAvailableExtensions gagal: %v", err)
+    }
+    infoAfter, err := os.Stat(iniPath)
+    if err != nil {
+        t.Fatalf("stat ulang gagal: %v", err)
+    }
+    if !infoAfter.ModTime().Equal(infoBefore.ModTime()) {
+        t.Fatalf("php.ini tidak boleh ditulis ulang saat tidak ada perubahan: before=%v after=%v", infoBefore.ModTime(), infoAfter.ModTime())
     }
 }

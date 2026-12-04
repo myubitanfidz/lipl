@@ -166,6 +166,141 @@ func (m *ProcessManager) Start(spec ProcessSpec) (ProcessInfo, error) {
     }, nil
 }
 
+// StartBatch menyalakan sekumpulan proses secara paralel dan mencatat seluruh PID
+// dalam satu penulisan atomik pids.json.
+func (m *ProcessManager) StartBatch(specs []ProcessSpec) ([]ProcessInfo, error) {
+    if len(specs) == 0 {
+        return nil, nil
+    }
+
+    resolvedBinaries := make([]string, len(specs))
+    seenIDs := make(map[string]struct{}, len(specs))
+    for i, spec := range specs {
+        if strings.TrimSpace(spec.ID) == "" {
+            return nil, errors.New("ID proses tidak boleh kosong")
+        }
+        if strings.TrimSpace(spec.BinaryPath) == "" {
+            return nil, errors.New("path binary proses tidak boleh kosong")
+        }
+        if _, dup := seenIDs[spec.ID]; dup {
+            return nil, fmt.Errorf("ID proses %q duplikat dalam batch", spec.ID)
+        }
+        seenIDs[spec.ID] = struct{}{}
+
+        resolved, err := resolveBinaryPath(spec.BinaryPath)
+        if err != nil {
+            return nil, err
+        }
+        resolvedBinaries[i] = resolved
+    }
+
+    m.mu.RLock()
+    for _, spec := range specs {
+        if existing, ok := m.processes[spec.ID]; ok && existing.running {
+            pid := existing.pid
+            m.mu.RUnlock()
+            return nil, fmt.Errorf("proses %q masih berjalan dengan PID %d", spec.ID, pid)
+        }
+    }
+    m.mu.RUnlock()
+
+    procs := make([]*managedProcess, len(specs))
+    records := make([]PIDRecord, len(specs))
+    startErrs := make([]error, len(specs))
+
+    var wg sync.WaitGroup
+    wg.Add(len(specs))
+    for i, spec := range specs {
+        go func(idx int, sp ProcessSpec, resolved string) {
+            defer wg.Done()
+
+            logFile, err := openLogFile(sp.LogPath)
+            if err != nil {
+                startErrs[idx] = err
+                return
+            }
+
+            cmd := newHiddenCommand(context.Background(), resolved, sp.Args...)
+            if sp.WorkDir != "" {
+                cmd.Dir = sp.WorkDir
+            }
+            if len(sp.Env) > 0 {
+                cmd.Env = append(os.Environ(), sp.Env...)
+            }
+            if logFile != nil {
+                cmd.Stdout = logFile
+                cmd.Stderr = logFile
+            }
+
+            if err := cmd.Start(); err != nil {
+                closeQuietly(logFile)
+                startErrs[idx] = fmt.Errorf("gagal menjalankan proses %q: %w", sp.ID, err)
+                return
+            }
+
+            startedAt := time.Now().UTC()
+            pid := cmd.Process.Pid
+            procs[idx] = &managedProcess{
+                spec:      sp,
+                cmd:       cmd,
+                logFile:   logFile,
+                pid:       pid,
+                running:   true,
+                startedAt: startedAt,
+                done:      make(chan struct{}),
+            }
+            records[idx] = PIDRecord{
+                ID:             sp.ID,
+                PID:            pid,
+                ExecutableName: filepath.Base(resolved),
+                StartedAt:      startedAt,
+            }
+        }(i, spec, resolvedBinaries[i])
+    }
+    wg.Wait()
+
+    rollback := func() {
+        for _, proc := range procs {
+            if proc == nil {
+                continue
+            }
+            _ = KillProcessTree(proc.pid)
+            _ = proc.cmd.Wait()
+            closeQuietly(proc.logFile)
+        }
+    }
+
+    for _, err := range startErrs {
+        if err != nil {
+            rollback()
+            return nil, err
+        }
+    }
+
+    if err := m.pidStore.SetBatch(records); err != nil {
+        rollback()
+        return nil, fmt.Errorf("gagal mencatat batch PID proses: %w", err)
+    }
+
+    infos := make([]ProcessInfo, len(procs))
+    m.mu.Lock()
+    for i, proc := range procs {
+        m.processes[proc.spec.ID] = proc
+        infos[i] = ProcessInfo{
+            ID:        proc.spec.ID,
+            PID:       proc.pid,
+            Running:   true,
+            StartedAt: proc.startedAt,
+        }
+    }
+    m.mu.Unlock()
+
+    for _, proc := range procs {
+        go m.waitProcess(proc)
+    }
+    return infos, nil
+}
+
 // Stop menghentikan pohon proses berdasarkan ID dan menunggu hingga keluar
 // atau batas waktu timeout tercapai.
 func (m *ProcessManager) Stop(id string, timeout time.Duration) error {

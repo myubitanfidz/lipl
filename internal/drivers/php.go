@@ -55,7 +55,7 @@ type PHPDriver struct {
     running         bool
     lastError       string
     stopCh          chan struct{}
-    wg              sync.WaitGroup
+    doneCh          chan struct{}
     buildWorkerSpec func(index int, port int) core.ProcessSpec
     inspectPort     func(port int) (core.PortStatus, error)
 }
@@ -154,7 +154,12 @@ func (d *PHPDriver) Start() error {
         d.mu.Unlock()
         return nil
     }
+    prevDone := d.doneCh
     d.mu.Unlock()
+
+    if prevDone != nil {
+        <-prevDone
+    }
 
     ports := d.WorkerPorts()
     portStatuses, err := core.InspectPorts(ports)
@@ -167,27 +172,24 @@ func (d *PHPDriver) Start() error {
         }
     }
 
-    startedIDs := make([]string, 0, len(ports))
+    specs := make([]core.ProcessSpec, len(ports))
     for idx, port := range ports {
-        spec := d.buildWorkerSpec(idx, port)
-        if _, err := d.pm.Start(spec); err != nil {
-            for _, id := range startedIDs {
-                _ = d.pm.Stop(id, d.cfg.StopTimeout)
-            }
-            return fmt.Errorf("gagal menyalakan PHP worker #%d di port %d: %w", idx+1, port, err)
-        }
-        startedIDs = append(startedIDs, spec.ID)
+        specs[idx] = d.buildWorkerSpec(idx, port)
+    }
+    if _, err := d.pm.StartBatch(specs); err != nil {
+        return fmt.Errorf("gagal menyalakan pool PHP worker: %w", err)
     }
 
     d.mu.Lock()
     stopCh := make(chan struct{})
+    doneCh := make(chan struct{})
     d.stopCh = stopCh
+    d.doneCh = doneCh
     d.running = true
     d.lastError = ""
-    d.wg.Add(1)
     d.mu.Unlock()
 
-    go d.superviseWorkers(stopCh)
+    go d.superviseWorkers(stopCh, doneCh)
     return nil
 }
 
@@ -198,17 +200,24 @@ func (d *PHPDriver) Stop() error {
         close(d.stopCh)
         d.stopCh = nil
     }
+    doneCh := d.doneCh
     d.running = false
     d.mu.Unlock()
 
-    d.wg.Wait()
-
-    var errs []error
-    for i := 0; i < d.cfg.WorkerCount; i++ {
-        if err := d.pm.Stop(workerProcessID(i), d.cfg.StopTimeout); err != nil {
-            errs = append(errs, err)
-        }
+    if doneCh != nil {
+        <-doneCh
     }
+
+    errs := make([]error, d.cfg.WorkerCount)
+    var wg sync.WaitGroup
+    wg.Add(d.cfg.WorkerCount)
+    for i := 0; i < d.cfg.WorkerCount; i++ {
+        go func(idx int) {
+            defer wg.Done()
+            errs[idx] = d.pm.Stop(workerProcessID(idx), d.cfg.StopTimeout)
+        }(i)
+    }
+    wg.Wait()
     return errors.Join(errs...)
 }
 
@@ -244,8 +253,8 @@ func (d *PHPDriver) Status() ServiceStatus {
     }
 }
 
-func (d *PHPDriver) superviseWorkers(stopCh <-chan struct{}) {
-    defer d.wg.Done()
+func (d *PHPDriver) superviseWorkers(stopCh <-chan struct{}, doneCh chan<- struct{}) {
+    defer close(doneCh)
 
     ticker := time.NewTicker(d.cfg.CheckInterval)
     defer ticker.Stop()
@@ -257,12 +266,19 @@ func (d *PHPDriver) superviseWorkers(stopCh <-chan struct{}) {
         case <-stopCh:
             return
         case <-ticker.C:
-            d.healDeadWorkers(states, time.Now())
+            if isChannelClosed(stopCh) {
+                return
+            }
+            d.healDeadWorkersWithStop(stopCh, states, time.Now())
         }
     }
 }
 
 func (d *PHPDriver) healDeadWorkers(states map[int]*workerHealState, now time.Time) {
+    d.healDeadWorkersWithStop(nil, states, now)
+}
+
+func (d *PHPDriver) healDeadWorkersWithStop(stopCh <-chan struct{}, states map[int]*workerHealState, now time.Time) {
     ports := d.WorkerPorts()
     inspect := d.inspectPort
     if inspect == nil {
@@ -270,6 +286,10 @@ func (d *PHPDriver) healDeadWorkers(states map[int]*workerHealState, now time.Ti
     }
 
     for idx, port := range ports {
+        if isChannelClosed(stopCh) {
+            return
+        }
+
         st := states[idx]
         if st == nil {
             st = &workerHealState{}
@@ -295,6 +315,9 @@ func (d *PHPDriver) healDeadWorkers(states map[int]*workerHealState, now time.Ti
         }
 
         portStatus, err := inspect(port)
+        if isChannelClosed(stopCh) {
+            return
+        }
         if err != nil || portStatus.InUse {
             step := st.conflictCount
             if step >= len(portConflictBackoff) {
@@ -309,6 +332,9 @@ func (d *PHPDriver) healDeadWorkers(states map[int]*workerHealState, now time.Ti
         st.nextRetryAt = time.Time{}
 
         spec := d.buildWorkerSpec(idx, port)
+        if isChannelClosed(stopCh) {
+            return
+        }
         if _, err := d.pm.Start(spec); err != nil {
             st.restartCount++
             d.setLastError(fmt.Sprintf("gagal menghidupkan ulang %s: %v", id, err))
@@ -316,6 +342,18 @@ func (d *PHPDriver) healDeadWorkers(states map[int]*workerHealState, now time.Ti
         }
 
         st.restartCount++
+    }
+}
+
+func isChannelClosed(ch <-chan struct{}) bool {
+    if ch == nil {
+        return false
+    }
+    select {
+    case <-ch:
+        return true
+    default:
+        return false
     }
 }
 

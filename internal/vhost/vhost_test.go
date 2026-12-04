@@ -1,10 +1,19 @@
 package vhost
 
 import (
+    "context"
+    "errors"
+    "fmt"
     "os"
+    "os/exec"
     "path/filepath"
     "strings"
+    "syscall"
     "testing"
+    "time"
+    "unsafe"
+
+    "golang.org/x/sys/windows"
 )
 
 func TestValidateDomainRejectsUnsafeInput(t *testing.T) {
@@ -256,5 +265,129 @@ func TestNginxGeneratorSyncHTTPHTTPSAndAdminer(t *testing.T) {
     }
     if !fileExists(customFile) {
         t.Fatalf("file konfigurasi manual %s tidak boleh dihapus", customFile)
+    }
+}
+
+func TestFormatWin32CommandLineQuoting(t *testing.T) {
+    args := []string{
+        "-action",
+        "sync",
+        "-domains-file",
+        `C:\Program Files\My App\lipl-hosts.txt`,
+        `C:\folder with space\`,
+        `hello "world"`,
+        `a\"b`,
+        "",
+    }
+
+    cmdLine := formatWin32CommandLine(args)
+    if !strings.Contains(cmdLine, `"C:\Program Files\My App\lipl-hosts.txt"`) {
+        t.Fatalf("path berspasi tidak ter-quote dengan benar: %s", cmdLine)
+    }
+
+    fullCmdLine := "lipl-hosts.exe " + cmdLine
+    ptr, err := windows.UTF16PtrFromString(fullCmdLine)
+    if err != nil {
+        t.Fatalf("UTF16PtrFromString gagal: %v", err)
+    }
+    var argc int32
+    argv, err := windows.CommandLineToArgv(ptr, &argc)
+    if err != nil {
+        t.Fatalf("CommandLineToArgv gagal: %v", err)
+    }
+    defer func() {
+        _, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(argv)))
+    }()
+
+    if int(argc) != len(args)+1 {
+        t.Fatalf("jumlah argumen hasil parse tidak cocok: dapat %d, harap %d (%s)", argc, len(args)+1, cmdLine)
+    }
+    for i, want := range args {
+        got := windows.UTF16ToString(argv[i+1][:])
+        if got != want {
+            t.Fatalf("argumen indeks %d tidak cocok: dapat %q, harap %q (cmdLine=%s)", i, got, want, cmdLine)
+        }
+    }
+}
+
+func TestMapWin32UACErrorMapsErrorCancelled(t *testing.T) {
+    for _, errCase := range []error{
+        syscall.Errno(1223),
+        windows.ERROR_CANCELLED,
+        fmt.Errorf("dibungkus: %w", syscall.Errno(1223)),
+    } {
+        if got := mapWin32UACError(errCase); !errors.Is(got, ErrUACCancelled) {
+            t.Fatalf("error %v seharusnya dipetakan menjadi ErrUACCancelled, dapat %v", errCase, got)
+        }
+    }
+
+    if got := mapWin32UACError(windows.ERROR_FILE_NOT_FOUND); errors.Is(got, ErrUACCancelled) {
+        t.Fatalf("ERROR_FILE_NOT_FOUND tidak boleh dipetakan menjadi ErrUACCancelled")
+    }
+}
+
+func TestWaitProcessHandleExitCodeAndCancel(t *testing.T) {
+    openHandle := func(cmd *exec.Cmd) windows.Handle {
+        t.Helper()
+        if err := cmd.Start(); err != nil {
+            t.Fatalf("gagal menjalankan proses uji: %v", err)
+        }
+        h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(cmd.Process.Pid))
+        if err != nil {
+            _ = cmd.Process.Kill()
+            _ = cmd.Wait()
+            t.Fatalf("OpenProcess gagal: %v", err)
+        }
+        return h
+    }
+
+    okCmd := exec.Command("cmd.exe", "/c", "exit", "0")
+    okHandle := openHandle(okCmd)
+    err := waitProcessHandle(context.Background(), okHandle)
+    _ = windows.CloseHandle(okHandle)
+    _ = okCmd.Wait()
+    if err != nil {
+        t.Fatalf("waitProcessHandle untuk exit 0 seharusnya nil, dapat %v", err)
+    }
+
+    failCmd := exec.Command("cmd.exe", "/c", "exit", "7")
+    failHandle := openHandle(failCmd)
+    err = waitProcessHandle(context.Background(), failHandle)
+    _ = windows.CloseHandle(failHandle)
+    _ = failCmd.Wait()
+    if err == nil || !strings.Contains(err.Error(), "exit code 7") {
+        t.Fatalf("waitProcessHandle untuk exit 7 tidak sesuai: %v", err)
+    }
+
+    slowCmd := exec.Command("ping.exe", "-n", "10", "127.0.0.1")
+    slowHandle := openHandle(slowCmd)
+    t.Cleanup(func() {
+        _ = windows.CloseHandle(slowHandle)
+        if slowCmd.Process != nil {
+            _ = slowCmd.Process.Kill()
+        }
+        _ = slowCmd.Wait()
+    })
+
+    ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+    defer cancel()
+    err = waitProcessHandle(ctx, slowHandle)
+    if !errors.Is(err, context.DeadlineExceeded) {
+        t.Fatalf("waitProcessHandle timeout seharusnya mengembalikan DeadlineExceeded, dapat %v", err)
+    }
+}
+
+func TestRunHelperElevatedRespectsCancelledContext(t *testing.T) {
+    dummyExe := filepath.Join(t.TempDir(), "lipl-hosts.exe")
+    if err := os.WriteFile(dummyExe, []byte("stub"), 0o644); err != nil {
+        t.Fatalf("gagal membuat dummy exe: %v", err)
+    }
+
+    ctx, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    err := runHelperElevated(ctx, dummyExe, []string{"-action", "sync"})
+    if !errors.Is(err, context.Canceled) {
+        t.Fatalf("runHelperElevated dengan context dibatalkan seharusnya mengembalikan context.Canceled, dapat %v", err)
     }
 }

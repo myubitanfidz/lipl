@@ -13,6 +13,7 @@ import (
     "os"
     "path/filepath"
     "strings"
+    "sync"
     "time"
 )
 
@@ -27,6 +28,7 @@ const (
     leafCertValidity  = 395 * 24 * time.Hour // Di bawah batas 398 hari browser modern (Chrome/Edge)
     renewBeforeExpiry = 30 * 24 * time.Hour
     clockSkewBuffer   = 10 * time.Minute
+    trustCacheTTL     = 30 * time.Second
 )
 
 // CertPair menyimpan path file sertifikat publik (.crt) dan kunci privat (.key).
@@ -46,7 +48,12 @@ type Status struct {
 // Manager menangani pembuatan dan pembaruan Root CA serta sertifikat domain
 // secara native menggunakan crypto/x509 tanpa dependensi OpenSSL atau mkcert.
 type Manager struct {
-    sslDir string
+    sslDir         string
+    trustMu        sync.Mutex
+    trustCached    bool
+    trustValue     bool
+    trustExpiresAt time.Time
+    checkTrust     func(commonName string) bool
 }
 
 // NewManager membuat pengelola sertifikat SSL yang menyimpan file di sslDir.
@@ -58,7 +65,18 @@ func NewManager(sslDir string) (*Manager, error) {
     if err != nil {
         return nil, fmt.Errorf("gagal menyelesaikan path absolut SSL %s: %w", sslDir, err)
     }
-    return &Manager{sslDir: absDir}, nil
+    return &Manager{
+        sslDir:     absDir,
+        checkTrust: IsRootCATrusted,
+    }, nil
+}
+
+// InvalidateTrustCache menghapus cache status kepercayaan Root CA agar pengecekan berikutnya memeriksa ulang Windows Store.
+func (m *Manager) InvalidateTrustCache() {
+    m.trustMu.Lock()
+    m.trustCached = false
+    m.trustExpiresAt = time.Time{}
+    m.trustMu.Unlock()
 }
 
 func (m *Manager) Dir() string          { return m.sslDir }
@@ -79,8 +97,26 @@ func (m *Manager) Status() Status {
     certPath := m.RootCertPath()
     exists := fileExists(certPath) && fileExists(m.RootKeyPath())
     trusted := false
-    if exists {
-        trusted = IsRootCATrusted(RootCACommonName)
+    if !exists {
+        m.InvalidateTrustCache()
+    } else {
+        m.trustMu.Lock()
+        if m.trustCached && time.Now().Before(m.trustExpiresAt) {
+            trusted = m.trustValue
+            m.trustMu.Unlock()
+        } else {
+            checkFn := m.checkTrust
+            m.trustMu.Unlock()
+            if checkFn == nil {
+                checkFn = IsRootCATrusted
+            }
+            trusted = checkFn(RootCACommonName)
+            m.trustMu.Lock()
+            m.trustCached = true
+            m.trustValue = trusted
+            m.trustExpiresAt = time.Now().Add(trustCacheTTL)
+            m.trustMu.Unlock()
+        }
     }
 
     return Status{
@@ -142,6 +178,7 @@ func (m *Manager) EnsureRootCA() (CertPair, error) {
     if err := writeCertAndKeyPEM(pair, derBytes, privKey); err != nil {
         return CertPair{}, err
     }
+    m.InvalidateTrustCache()
 
     return pair, nil
 }

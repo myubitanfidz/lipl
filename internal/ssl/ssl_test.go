@@ -56,3 +56,31 @@ func TestRootCAAndDomainCertVerificationChain(t *testing.T) {
         }
     }
 }
+
+func TestManagerStatusTrustCacheAndInvalidation(t *testing.T) {
+    mgr, err := NewManager(t.TempDir())
+    if err != nil {
+        t.Fatalf("NewManager gagal: %v", err)
+    }
+    if _, err := mgr.EnsureRootCA(); err != nil {
+        t.Fatalf("EnsureRootCA gagal: %v", err)
+    }
+
+    calls := 0
+    mgr.checkTrust = func(string) bool {
+        calls++
+        return calls == 1
+    }
+
+    first := mgr.Status()
+    second := mgr.Status()
+    if !first.RootTrusted || !second.RootTrusted || calls != 1 {
+        t.Fatalf("cache trust tidak bekerja: first=%v second=%v calls=%d", first.RootTrusted, second.RootTrusted, calls)
+    }
+
+    mgr.InvalidateTrustCache()
+    third := mgr.Status()
+    if third.RootTrusted || calls != 2 {
+        t.Fatalf("invalidasi cache seharusnya memicu cek ulang: third=%v calls=%d", third.RootTrusted, calls)
+    }
+}

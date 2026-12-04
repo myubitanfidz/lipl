@@ -52,14 +52,26 @@ func NewPIDStore(filePath string) (*PIDStore, error) {
 
 // Set menyimpan atau memperbarui catatan PID untuk sebuah ID proses.
 func (s *PIDStore) Set(record PIDRecord) error {
-    if record.ID == "" || record.PID <= 0 {
-        return errors.New("ID proses dan PID harus bernilai valid")
+    return s.SetBatch([]PIDRecord{record})
+}
+
+// SetBatch menyimpan atau memperbarui banyak catatan PID sekaligus dalam satu penulisan atomik.
+func (s *PIDStore) SetBatch(records []PIDRecord) error {
+    if len(records) == 0 {
+        return nil
+    }
+    for _, record := range records {
+        if record.ID == "" || record.PID <= 0 {
+            return errors.New("ID proses dan PID harus bernilai valid")
+        }
     }
 
     s.mu.Lock()
     defer s.mu.Unlock()
 
-    s.records[record.ID] = record
+    for _, record := range records {
+        s.records[record.ID] = record
+    }
     return s.saveLocked()
 }
 

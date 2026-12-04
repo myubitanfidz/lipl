@@ -48,7 +48,8 @@ type ActionResult struct {
 // App adalah objek utama yang metode publiknya diekspos oleh Wails ke frontend React.
 type App struct {
     ctx         context.Context
-    mu          sync.Mutex
+    stateMu     sync.RWMutex // melindungi baca/tulis singkat state in-memory (cfg, ctx, tray, pointer driver/manager, initErr)
+    opMu        sync.Mutex   // menserialisasi operasi mutasi berat (lifecycle layanan, konfigurasi, ZIP, PHP switch, vhost/hosts)
     runtimeRoot string
     paths       drivers.RuntimePaths
     cfg         config.AppConfig
@@ -59,11 +60,12 @@ type App struct {
     dbMgr       *db.MySQLManager
     registry    *vhost.Registry
     vhostGen    *vhost.NginxGenerator
-    sslMgr      *ssl.Manager
-    shareMgr    *share.Manager
-    tray        *sys.Tray
-    quitting    atomic.Bool
-    initErr     error
+    sslMgr         *ssl.Manager
+    shareMgr       *share.Manager
+    tray           *sys.Tray
+    quitting       atomic.Bool
+    initErr        error
+    runHostsHelper func(ctx context.Context, helperExePath string, tmpDir string, domains []string) error
 }
 
 // NewApp membuat instance App dengan deteksi otomatis direktori runtime portabel.
@@ -80,12 +82,14 @@ func newAppWithRuntimeRoot(runtimeRoot string) *App {
 }
 
 func (a *App) startup(ctx context.Context) {
-    a.mu.Lock()
+    a.stateMu.Lock()
     a.ctx = ctx
-    if a.pm != nil {
-        _, _ = a.pm.CleanupOrphans()
+    pm := a.pm
+    a.stateMu.Unlock()
+
+    if pm != nil {
+        _, _ = pm.CleanupOrphans()
     }
-    a.mu.Unlock()
 
     a.startSystemTray()
 
@@ -102,9 +106,9 @@ func (a *App) beforeClose(ctx context.Context) bool {
         return false
     }
 
-    a.mu.Lock()
+    a.stateMu.RLock()
     shouldHide := a.cfg.MinimizeToTray && a.tray != nil
-    a.mu.Unlock()
+    a.stateMu.RUnlock()
 
     if shouldHide {
         wailsRuntime.EventsEmit(ctx, "lipl:window-visibility", map[string]bool{"visible": false})
@@ -115,11 +119,11 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 
 func (a *App) shutdown(ctx context.Context) {
-    a.mu.Lock()
+    a.stateMu.Lock()
     tray := a.tray
     a.tray = nil
     shareMgr := a.shareMgr
-    a.mu.Unlock()
+    a.stateMu.Unlock()
 
     if tray != nil {
         tray.Close()
@@ -133,9 +137,9 @@ func (a *App) shutdown(ctx context.Context) {
 
 // ShowWindow memunculkan kembali jendela utama lipl dari System Tray atau kondisi minimize.
 func (a *App) ShowWindow() {
-    a.mu.Lock()
+    a.stateMu.RLock()
     ctx := a.ctx
-    a.mu.Unlock()
+    a.stateMu.RUnlock()
 
     if ctx == nil {
         return
@@ -149,9 +153,9 @@ func (a *App) ShowWindow() {
 func (a *App) QuitApp() {
     a.quitting.Store(true)
 
-    a.mu.Lock()
+    a.stateMu.RLock()
     ctx := a.ctx
-    a.mu.Unlock()
+    a.stateMu.RUnlock()
 
     if ctx != nil {
         wailsRuntime.Quit(ctx)
@@ -160,16 +164,28 @@ func (a *App) QuitApp() {
 
 // SetMinimizeToTray mengubah dan menyimpan preferensi sembunyikan ke System Tray saat jendela ditutup.
 func (a *App) SetMinimizeToTray(enabled bool) error {
-    a.mu.Lock()
-    defer a.mu.Unlock()
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
 
+    a.stateMu.RLock()
     if a.initErr != nil {
-        return a.initErr
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return err
+    }
+    nextCfg := a.cfg
+    nextCfg.MinimizeToTray = enabled
+    cfgPath := filepath.Join(a.paths.Root, "config", "app.json")
+    a.stateMu.RUnlock()
+
+    if err := config.Save(cfgPath, nextCfg); err != nil {
+        return err
     }
 
+    a.stateMu.Lock()
     a.cfg.MinimizeToTray = enabled
-    cfgPath := filepath.Join(a.paths.Root, "config", "app.json")
-    return config.Save(cfgPath, a.cfg)
+    a.stateMu.Unlock()
+    return nil
 }
 
 func (a *App) initializeLocked() error {
@@ -259,9 +275,13 @@ func (a *App) adminerDirLocked() string {
 }
 
 func (a *App) startSystemTray() {
+    a.stateMu.RLock()
+    rootDir := a.paths.Root
+    a.stateMu.RUnlock()
+
     tray, err := sys.StartTray(sys.TrayConfig{
         Tooltip:      "lipl - Lingkungan Pengembangan Lokal",
-        IconPath:     a.findTrayIconPath(),
+        IconPath:     findTrayIconPath(rootDir),
         OnShowWindow: a.ShowWindow,
         OnStartAll: func() {
             res, err := a.StartAllServices()
@@ -295,17 +315,17 @@ func (a *App) startSystemTray() {
         return
     }
 
-    a.mu.Lock()
+    a.stateMu.Lock()
     a.tray = tray
-    a.mu.Unlock()
+    a.stateMu.Unlock()
 
     a.refreshTrayTooltip()
 }
 
 func (a *App) emitStateNotice(tone string, message string) {
-    a.mu.Lock()
+    a.stateMu.RLock()
     ctx := a.ctx
-    a.mu.Unlock()
+    a.stateMu.RUnlock()
 
     if ctx == nil {
         return
@@ -317,19 +337,23 @@ func (a *App) emitStateNotice(tone string, message string) {
 }
 
 func (a *App) refreshTrayTooltip() {
-    a.mu.Lock()
+    a.stateMu.RLock()
     tray := a.tray
-    if tray == nil || a.initErr != nil {
-        a.mu.Unlock()
+    initErr := a.initErr
+    nginx := a.nginx
+    php := a.php
+    mysql := a.mysql
+    a.stateMu.RUnlock()
+
+    if tray == nil || initErr != nil {
         return
     }
     running := 0
-    for _, drv := range []drivers.ServiceDriver{a.nginx, a.php, a.mysql} {
+    for _, drv := range []drivers.ServiceDriver{nginx, php, mysql} {
         if drv != nil && drv.Status().Running {
             running++
         }
     }
-    a.mu.Unlock()
 
     tip := "lipl - Semua layanan berhenti"
     if running > 0 {
@@ -340,17 +364,24 @@ func (a *App) refreshTrayTooltip() {
 
 // GetDashboardState mengembalikan kondisi terbaru seluruh layanan dan kesiapan runtime.
 func (a *App) GetDashboardState() (DashboardState, error) {
-    a.mu.Lock()
-    defer a.mu.Unlock()
-
+    a.stateMu.RLock()
     if a.initErr != nil {
-        return DashboardState{}, a.initErr
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return DashboardState{}, err
     }
+    paths := a.paths
+    cfg := a.cfg
+    nginx := a.nginx
+    php := a.php
+    mysql := a.mysql
+    registry := a.registry
+    a.stateMu.RUnlock()
 
     services := []drivers.ServiceStatus{
-        a.nginx.Status(),
-        a.php.Status(),
-        a.mysql.Status(),
+        nginx.Status(),
+        php.Status(),
+        mysql.Status(),
     }
 
     missing := make([]string, 0, 3)
@@ -361,12 +392,12 @@ func (a *App) GetDashboardState() (DashboardState, error) {
     }
 
     return DashboardState{
-        RuntimeRoot:     a.paths.Root,
-        Config:          a.cfg,
+        RuntimeRoot:     paths.Root,
+        Config:          cfg,
         Services:        services,
-        ProjectCount:    len(a.registry.List()),
+        ProjectCount:    len(registry.List()),
         MissingBinaries: missing,
-        HelperAvailable: a.findHostsHelperPath() != "",
+        HelperAvailable: findHostsHelperPath(paths.BinDir) != "",
         Ready:           len(missing) == 0,
     }, nil
 }
@@ -374,54 +405,90 @@ func (a *App) GetDashboardState() (DashboardState, error) {
 // RunFirstTimeSetup mengeksekusi inisialisasi otomatis (struktur folder, PHP junction,
 // ekstensi php.ini standar, Nginx, MySQL, vhost Adminer, dan sinkronisasi User PATH).
 func (a *App) RunFirstTimeSetup() (setup.Report, error) {
-    a.mu.Lock()
-    defer a.mu.Unlock()
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
 
+    a.stateMu.RLock()
     if a.initErr != nil {
-        return setup.Report{}, a.initErr
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return setup.Report{}, err
     }
+    runtimeRoot := a.paths.Root
+    registry := a.registry
+    a.stateMu.RUnlock()
 
     report, err := setup.Run(setup.Options{
-        RuntimeRoot: a.paths.Root,
+        RuntimeRoot: runtimeRoot,
     })
     if err != nil {
         return report, err
     }
 
+    a.stateMu.Lock()
     a.cfg = report.Config
     _ = a.rebuildVHostGeneratorLocked()
     a.rebuildDriversLocked()
-    _ = a.vhostGen.SyncAll(a.registry.List())
+    vhostGen := a.vhostGen
+    a.stateMu.Unlock()
+
+    if vhostGen != nil && registry != nil {
+        _ = vhostGen.SyncAll(registry.List())
+    }
     return report, nil
 }
 
-// StartAllServices menyalakan PHP pool, Nginx, dan MySQL secara berurutan untuk layanan yang terpasang.
+// StartAllServices menyalakan PHP pool, Nginx, dan MySQL secara paralel untuk layanan yang terpasang.
 func (a *App) StartAllServices() (ActionResult, error) {
-    a.mu.Lock()
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    a.stateMu.RLock()
     if a.initErr != nil {
         err := a.initErr
-        a.mu.Unlock()
+        a.stateMu.RUnlock()
         return ActionResult{}, err
     }
-
-    _ = a.vhostGen.SyncAll(a.registry.List())
-
+    vhostGen := a.vhostGen
+    registry := a.registry
     ordered := []drivers.ServiceDriver{a.php, a.nginx, a.mysql}
-    warnings := make([]string, 0)
-    startedCount := 0
+    a.stateMu.RUnlock()
 
-    for _, drv := range ordered {
-        if !drv.IsInstalled() {
-            warnings = append(warnings, fmt.Sprintf("%s dilewati karena binary belum terpasang", drv.DisplayName()))
-            continue
-        }
-        if err := drv.Start(); err != nil {
-            warnings = append(warnings, fmt.Sprintf("%s gagal menyala: %v", drv.DisplayName(), err))
-            continue
-        }
-        startedCount++
+    if vhostGen != nil && registry != nil {
+        _ = vhostGen.SyncAll(registry.List())
     }
-    a.mu.Unlock()
+
+    startedFlags := make([]bool, len(ordered))
+    slotWarnings := make([]string, len(ordered))
+
+    var wg sync.WaitGroup
+    wg.Add(len(ordered))
+    for i, drv := range ordered {
+        go func(idx int, d drivers.ServiceDriver) {
+            defer wg.Done()
+            if !d.IsInstalled() {
+                slotWarnings[idx] = fmt.Sprintf("%s dilewati karena binary belum terpasang", d.DisplayName())
+                return
+            }
+            if err := d.Start(); err != nil {
+                slotWarnings[idx] = fmt.Sprintf("%s gagal menyala: %v", d.DisplayName(), err)
+                return
+            }
+            startedFlags[idx] = true
+        }(i, drv)
+    }
+    wg.Wait()
+
+    warnings := make([]string, 0, len(ordered))
+    startedCount := 0
+    for i := range ordered {
+        if startedFlags[i] {
+            startedCount++
+        }
+        if slotWarnings[i] != "" {
+            warnings = append(warnings, slotWarnings[i])
+        }
+    }
 
     a.refreshTrayTooltip()
 
@@ -445,37 +512,56 @@ func (a *App) StartAllServices() (ActionResult, error) {
     }, nil
 }
 
-// StopAllServices mematikan tunnel aktif, Nginx, PHP pool, dan MySQL secara halus.
+// StopAllServices mematikan tunnel aktif, Nginx, PHP pool, dan MySQL secara paralel lalu menyapu proses tersisa.
 func (a *App) StopAllServices() (ActionResult, error) {
-    a.mu.Lock()
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    a.stateMu.RLock()
     if a.initErr != nil {
         err := a.initErr
-        a.mu.Unlock()
+        a.stateMu.RUnlock()
         return ActionResult{}, err
     }
-
     shareMgr := a.shareMgr
     ordered := []drivers.ServiceDriver{a.nginx, a.php, a.mysql}
-    warnings := make([]string, 0)
+    pm := a.pm
+    a.stateMu.RUnlock()
 
+    slotWarnings := make([]string, 1+len(ordered))
+    var wg sync.WaitGroup
+    wg.Add(len(ordered))
     if shareMgr != nil {
-        if err := shareMgr.StopAll(); err != nil {
-            warnings = append(warnings, fmt.Sprintf("Cloudflare Tunnel: %v", err))
+        wg.Add(1)
+        go func() {
+            defer wg.Done()
+            if err := shareMgr.StopAll(); err != nil {
+                slotWarnings[0] = fmt.Sprintf("Cloudflare Tunnel: %v", err)
+            }
+        }()
+    }
+    for i, drv := range ordered {
+        go func(idx int, d drivers.ServiceDriver) {
+            defer wg.Done()
+            if err := d.Stop(); err != nil {
+                slotWarnings[1+idx] = fmt.Sprintf("%s: %v", d.DisplayName(), err)
+            }
+        }(i, drv)
+    }
+    wg.Wait()
+
+    warnings := make([]string, 0, len(slotWarnings)+1)
+    for _, w := range slotWarnings {
+        if w != "" {
+            warnings = append(warnings, w)
         }
     }
 
-    for _, drv := range ordered {
-        if err := drv.Stop(); err != nil {
-            warnings = append(warnings, fmt.Sprintf("%s: %v", drv.DisplayName(), err))
-        }
-    }
-
-    if a.pm != nil {
-        if err := a.pm.StopAll(serviceStopTimeout); err != nil {
+    if pm != nil {
+        if err := pm.StopAll(serviceStopTimeout); err != nil {
             warnings = append(warnings, err.Error())
         }
     }
-    a.mu.Unlock()
 
     a.refreshTrayTooltip()
 
@@ -488,17 +574,22 @@ func (a *App) StopAllServices() (ActionResult, error) {
 
 // StartService menyalakan satu layanan spesifik (nginx, php, atau mysql).
 func (a *App) StartService(serviceID string) error {
-    a.mu.Lock()
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    a.stateMu.RLock()
     drv, err := a.getDriverLocked(serviceID)
+    vhostGen := a.vhostGen
+    registry := a.registry
+    a.stateMu.RUnlock()
     if err != nil {
-        a.mu.Unlock()
         return err
     }
-    if serviceID == "nginx" && a.vhostGen != nil {
-        _ = a.vhostGen.SyncAll(a.registry.List())
+
+    if serviceID == "nginx" && vhostGen != nil && registry != nil {
+        _ = vhostGen.SyncAll(registry.List())
     }
     err = drv.Start()
-    a.mu.Unlock()
 
     a.refreshTrayTooltip()
     return err
@@ -506,14 +597,17 @@ func (a *App) StartService(serviceID string) error {
 
 // StopService menghentikan satu layanan spesifik.
 func (a *App) StopService(serviceID string) error {
-    a.mu.Lock()
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    a.stateMu.RLock()
     drv, err := a.getDriverLocked(serviceID)
+    a.stateMu.RUnlock()
     if err != nil {
-        a.mu.Unlock()
         return err
     }
+
     err = drv.Stop()
-    a.mu.Unlock()
 
     a.refreshTrayTooltip()
     return err
@@ -521,10 +615,12 @@ func (a *App) StopService(serviceID string) error {
 
 // ReloadService memuat ulang satu layanan spesifik tanpa mengganggu layanan lain.
 func (a *App) ReloadService(serviceID string) error {
-    a.mu.Lock()
-    defer a.mu.Unlock()
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
 
+    a.stateMu.RLock()
     drv, err := a.getDriverLocked(serviceID)
+    a.stateMu.RUnlock()
     if err != nil {
         return err
     }
@@ -563,12 +659,12 @@ func resolveRuntimeRoot() string {
     return "runtime"
 }
 
-func (a *App) findHostsHelperPath() string {
+func findHostsHelperPath(binDir string) string {
     candidates := make([]string, 0, 3)
     if exePath, err := os.Executable(); err == nil {
         candidates = append(candidates, filepath.Join(filepath.Dir(exePath), "lipl-hosts.exe"))
     }
-    candidates = append(candidates, filepath.Join(a.paths.BinDir, "lipl-hosts.exe"))
+    candidates = append(candidates, filepath.Join(binDir, "lipl-hosts.exe"))
     if cwd, err := os.Getwd(); err == nil {
         candidates = append(candidates, filepath.Join(cwd, "build", "bin", "lipl-hosts.exe"))
     }
@@ -582,7 +678,7 @@ func (a *App) findHostsHelperPath() string {
     return ""
 }
 
-func (a *App) findTrayIconPath() string {
+func findTrayIconPath(rootDir string) string {
     candidates := make([]string, 0, 3)
     if exePath, err := os.Executable(); err == nil {
         candidates = append(candidates, filepath.Join(filepath.Dir(exePath), "icon.ico"))
@@ -590,7 +686,7 @@ func (a *App) findTrayIconPath() string {
     if cwd, err := os.Getwd(); err == nil {
         candidates = append(candidates, filepath.Join(cwd, "build", "windows", "icon.ico"))
     }
-    candidates = append(candidates, filepath.Join(a.paths.Root, "icon.ico"))
+    candidates = append(candidates, filepath.Join(rootDir, "icon.ico"))
 
     for _, candidate := range candidates {
         info, err := os.Stat(candidate)
@@ -601,9 +697,12 @@ func (a *App) findTrayIconPath() string {
     return ""
 }
 
-func (a *App) ensureWailsContext() error {
-    if a.ctx == nil {
-        return errors.New("konteks jendela Wails belum siap")
+func (a *App) wailsContext() (context.Context, error) {
+    a.stateMu.RLock()
+    ctx := a.ctx
+    a.stateMu.RUnlock()
+    if ctx == nil {
+        return nil, errors.New("konteks jendela Wails belum siap")
     }
-    return nil
+    return ctx, nil
 }

@@ -33,27 +33,39 @@ type SettingsResult struct {
 
 // GetSettings mengembalikan konfigurasi aplikasi aktif saat ini.
 func (a *App) GetSettings() (config.AppConfig, error) {
-    a.mu.Lock()
-    defer a.mu.Unlock()
-
+    a.stateMu.RLock()
     if a.initErr != nil {
-        return config.AppConfig{}, a.initErr
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return config.AppConfig{}, err
     }
-    return a.cfg, nil
+    cfg := a.cfg
+    a.stateMu.RUnlock()
+
+    return cfg, nil
 }
 
 // UpdateSettings memvalidasi perubahan port dan worker, menyimpan ke app.json,
 // mencetak ulang file konfigurasi terdampak, dan merestart layanan terkait jika aktif.
 func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
-    a.mu.Lock()
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    a.stateMu.RLock()
     if a.initErr != nil {
         err := a.initErr
-        a.mu.Unlock()
+        a.stateMu.RUnlock()
         return SettingsResult{}, err
     }
-
     prevCfg := a.cfg
-    nextCfg := a.cfg
+    paths := a.paths
+    prevNginx := a.nginx
+    prevPHP := a.php
+    prevMySQL := a.mysql
+    registry := a.registry
+    a.stateMu.RUnlock()
+
+    nextCfg := prevCfg
     nextCfg.Version = config.CurrentSchemaVersion
     nextCfg.Ports = config.PortsConfig{
         HTTP:       input.HTTPPort,
@@ -66,7 +78,6 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
     nextCfg.MinimizeToTray = input.MinimizeToTray
 
     if err := config.Validate(nextCfg); err != nil {
-        a.mu.Unlock()
         return SettingsResult{}, err
     }
 
@@ -78,54 +89,59 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
     mysqlChanged := prevCfg.Ports.MySQL != nextCfg.Ports.MySQL
     pathToggleChanged := prevCfg.SyncUserPath != nextCfg.SyncUserPath
 
-    restartNginx := nginxChanged && a.nginx.Status().Running
-    restartPHP := phpChanged && a.php.Status().Running
-    restartMySQL := mysqlChanged && a.mysql.Status().Running
+    restartNginx := nginxChanged && prevNginx.Status().Running
+    restartPHP := phpChanged && prevPHP.Status().Running
+    restartMySQL := mysqlChanged && prevMySQL.Status().Running
 
     warnings := make([]string, 0)
     if restartNginx {
-        if err := a.nginx.Stop(); err != nil {
+        if err := prevNginx.Stop(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Stop Nginx: %v", err))
         }
     }
     if restartPHP {
-        if err := a.php.Stop(); err != nil {
+        if err := prevPHP.Stop(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Stop PHP Pool: %v", err))
         }
     }
     if restartMySQL {
-        if err := a.mysql.Stop(); err != nil {
+        if err := prevMySQL.Stop(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Stop MySQL: %v", err))
         }
     }
 
-    cfgPath := filepath.Join(a.paths.Root, "config", "app.json")
+    cfgPath := filepath.Join(paths.Root, "config", "app.json")
     if err := config.Save(cfgPath, nextCfg); err != nil {
-        a.mu.Unlock()
         return SettingsResult{}, err
     }
 
+    a.stateMu.Lock()
     a.cfg = nextCfg
     if err := a.rebuildVHostGeneratorLocked(); err != nil {
-        a.mu.Unlock()
+        a.stateMu.Unlock()
         return SettingsResult{}, err
     }
     a.rebuildDriversLocked()
+    nginx := a.nginx
+    php := a.php
+    mysql := a.mysql
+    vhostGen := a.vhostGen
+    a.stateMu.Unlock()
 
     if nginxChanged {
-        if a.nginx.IsInstalled() || pathExists(a.paths.NginxConfFile()) {
-            if err := a.nginx.WriteConfig(); err != nil {
+        if nginx.IsInstalled() || pathExists(paths.NginxConfFile()) {
+            if err := nginx.WriteConfig(); err != nil {
                 warnings = append(warnings, fmt.Sprintf("Tulis ulang nginx.conf: %v", err))
             }
         }
-        if err := a.vhostGen.SyncAll(a.registry.List()); err != nil {
+        if err := vhostGen.SyncAll(registry.List()); err != nil {
             warnings = append(warnings, fmt.Sprintf("Sinkronisasi vhost Nginx: %v", err))
         }
     }
 
     if mysqlChanged {
-        if a.mysql.IsInstalled() || pathExists(a.paths.MySQLConfFile()) {
-            if err := a.mysql.WriteConfig(); err != nil {
+        if mysql.IsInstalled() || pathExists(paths.MySQLConfFile()) {
+            if err := mysql.WriteConfig(); err != nil {
                 warnings = append(warnings, fmt.Sprintf("Tulis ulang my.ini: %v", err))
             }
         }
@@ -135,14 +151,14 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
     if pathToggleChanged {
         if nextCfg.SyncUserPath {
             desired := make([]string, 0, 2)
-            if a.php.IsInstalled() {
-                desired = append(desired, a.paths.PHPCurrentDir())
+            if php.IsInstalled() {
+                desired = append(desired, paths.PHPCurrentDir())
             }
-            if a.mysql.IsInstalled() {
-                desired = append(desired, filepath.Join(a.paths.MySQLDir(), "bin"))
+            if mysql.IsInstalled() {
+                desired = append(desired, filepath.Join(paths.MySQLDir(), "bin"))
             }
             if len(desired) > 0 {
-                changed, err := sys.SyncUserPath(desired, a.paths.BinDir)
+                changed, err := sys.SyncUserPath(desired, paths.BinDir)
                 if err != nil {
                     warnings = append(warnings, fmt.Sprintf("Sinkronisasi User PATH: %v", err))
                 } else {
@@ -150,7 +166,7 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
                 }
             }
         } else {
-            changed, err := sys.RemoveManagedUserPaths(a.paths.BinDir)
+            changed, err := sys.RemoveManagedUserPaths(paths.BinDir)
             if err != nil {
                 warnings = append(warnings, fmt.Sprintf("Hapus User PATH lipl: %v", err))
             } else {
@@ -161,21 +177,21 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
 
     restarted := make([]string, 0, 3)
     if restartPHP {
-        if err := a.php.Start(); err != nil {
+        if err := php.Start(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Start ulang PHP Pool gagal: %v", err))
         } else {
             restarted = append(restarted, "PHP FastCGI Pool")
         }
     }
     if restartNginx {
-        if err := a.nginx.Start(); err != nil {
+        if err := nginx.Start(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Start ulang Nginx gagal: %v", err))
         } else {
             restarted = append(restarted, "Nginx")
         }
     }
     if restartMySQL {
-        if err := a.mysql.Start(); err != nil {
+        if err := mysql.Start(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Start ulang MySQL gagal: %v", err))
         } else {
             restarted = append(restarted, "MySQL")
@@ -183,12 +199,11 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
     }
 
     result := SettingsResult{
-        Config:     a.cfg,
+        Config:     nextCfg,
         Restarted:  restarted,
         Warnings:   warnings,
         PathSynced: pathSynced,
     }
-    a.mu.Unlock()
 
     a.refreshTrayTooltip()
     return result, nil
@@ -210,23 +225,24 @@ func (a *App) ResetDefaultSettings() (SettingsResult, error) {
 
 // RunHealthCheck menjalankan audit menyeluruh atas kondisi runtime, konfigurasi, dan port.
 func (a *App) RunHealthCheck() (setup.HealthReport, error) {
-    a.mu.Lock()
+    a.stateMu.RLock()
     if a.initErr != nil {
         err := a.initErr
-        a.mu.Unlock()
+        a.stateMu.RUnlock()
         return setup.HealthReport{}, err
     }
+    binDir := a.paths.BinDir
     in := setup.HealthCheckInput{
         RuntimeRoot: a.paths.Root,
         Config:      a.cfg,
-        HelperPath:  a.findHostsHelperPath(),
         Nginx:       a.nginx,
         PHP:         a.php,
         MySQL:       a.mysql,
         SSLMgr:      a.sslMgr,
     }
-    a.mu.Unlock()
+    a.stateMu.RUnlock()
 
+    in.HelperPath = findHostsHelperPath(binDir)
     return setup.RunHealthCheck(in), nil
 }
 

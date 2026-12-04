@@ -4,10 +4,13 @@ package main
 
 import (
     "archive/zip"
+    "context"
     "os"
     "path/filepath"
     "strings"
     "testing"
+    "time"
+    "lipl/internal/vhost"
 )
 
 func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
@@ -23,6 +26,9 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
     }
 
     app := newAppWithRuntimeRoot(runtimeRoot)
+    app.runHostsHelper = func(context.Context, string, string, []string) error {
+        return vhost.ErrUACCancelled
+    }
 
     dash, err := app.GetDashboardState()
     if err != nil {
@@ -268,4 +274,56 @@ func TestAppMinimizeToTrayPreferencePersistence(t *testing.T) {
     if err := reloaded.SetMinimizeToTray(true); err != nil {
         t.Fatalf("SetMinimizeToTray(true) gagal: %v", err)
     }
+}
+
+func TestAppUIReadsNonBlockingWhileOpMuHeld(t *testing.T) {
+    runtimeRoot := filepath.Join(t.TempDir(), "runtime")
+    app := newAppWithRuntimeRoot(runtimeRoot)
+
+    locked := make(chan struct{})
+    done := make(chan struct{})
+    go func() {
+        app.opMu.Lock()
+        close(locked)
+        time.Sleep(350 * time.Millisecond)
+        app.opMu.Unlock()
+        close(done)
+    }()
+
+    <-locked
+
+    start := time.Now()
+    dash, err := app.GetDashboardState()
+    elapsed := time.Since(start)
+    if err != nil {
+        t.Fatalf("GetDashboardState gagal saat opMu ditahan: %v", err)
+    }
+    if len(dash.Services) != 3 {
+        t.Fatalf("jumlah layanan tidak sesuai: %d", len(dash.Services))
+    }
+    if elapsed >= 15*time.Millisecond {
+        t.Fatalf("GetDashboardState terblokir oleh opMu terlalu lama: %v (batas < 15ms)", elapsed)
+    }
+
+    if _, err := app.GetSettings(); err != nil {
+        t.Fatalf("GetSettings gagal: %v", err)
+    }
+    if _, err := app.ListProjects(); err != nil {
+        t.Fatalf("ListProjects gagal: %v", err)
+    }
+    if _, err := app.GetDatabaseInfo(); err != nil {
+        t.Fatalf("GetDatabaseInfo gagal: %v", err)
+    }
+    if sources := app.GetLogSources(); len(sources) == 0 {
+        t.Fatalf("GetLogSources kosong")
+    }
+    if _, err := app.GetShareStatus(); err != nil {
+        t.Fatalf("GetShareStatus gagal: %v", err)
+    }
+    app.ShowWindow()
+    if app.beforeClose(context.Background()) {
+        t.Fatalf("beforeClose tanpa tray seharusnya mengembalikan false")
+    }
+
+    <-done
 }
