@@ -1,0 +1,114 @@
+//go:build windows
+
+package share
+
+import (
+    "context"
+    "os"
+    "os/exec"
+    "path/filepath"
+    "strings"
+    "syscall"
+    "testing"
+    "time"
+)
+
+func TestExtractTryCloudflareURL(t *testing.T) {
+    bannerLine := "2026-12-03T10:00:01Z INF |  https://quiet-marble-otter.trycloudflare.com  |"
+    url, ok := ExtractTryCloudflareURL(bannerLine)
+    if !ok || url != "https://quiet-marble-otter.trycloudflare.com" {
+        t.Fatalf("gagal mengekstrak URL trycloudflare: dapat (%q, %v)", url, ok)
+    }
+
+    if _, ok := ExtractTryCloudflareURL("2026-12-03T10:00:01Z INF Requesting new quick Tunnel..."); ok {
+        t.Fatalf("baris tanpa URL seharusnya tidak cocok")
+    }
+}
+
+func TestBuildTunnelArgsHTTPAndHTTPS(t *testing.T) {
+    httpArgs := strings.Join(BuildTunnelArgs(StartOptions{
+        TargetURL:  "http://127.0.0.1:80",
+        OriginHost: "uks-digital.test",
+        UseHTTPS:   false,
+    }), " ")
+
+    for _, want := range []string{"tunnel", "--no-autoupdate", "--url http://127.0.0.1:80", "--http-host-header uks-digital.test"} {
+        if !strings.Contains(httpArgs, want) {
+            t.Fatalf("argumen HTTP tidak memuat %q: %s", want, httpArgs)
+        }
+    }
+    if strings.Contains(httpArgs, "--no-tls-verify") {
+        t.Fatalf("argumen HTTP tidak boleh menyertakan --no-tls-verify: %s", httpArgs)
+    }
+
+    httpsArgs := strings.Join(BuildTunnelArgs(StartOptions{
+        TargetURL:  "https://127.0.0.1:443",
+        OriginHost: "uks-digital.test",
+        UseHTTPS:   true,
+    }), " ")
+
+    for _, want := range []string{
+        "--url https://127.0.0.1:443",
+        "--http-host-header uks-digital.test",
+        "--origin-server-name uks-digital.test",
+        "--no-tls-verify",
+    } {
+        if !strings.Contains(httpsArgs, want) {
+            t.Fatalf("argumen HTTPS tidak memuat %q: %s", want, httpsArgs)
+        }
+    }
+}
+
+func TestManagerStartCaptureURLAndStopWithMockProcess(t *testing.T) {
+    tmp := t.TempDir()
+    binDir := filepath.Join(tmp, "bin")
+    logsDir := filepath.Join(tmp, "logs")
+
+    // Siapkan stub binary cloudflared agar FindBinary() menemukan file tanpa akses internet.
+    stubBin := filepath.Join(binDir, "cloudflared", "cloudflared.exe")
+    if err := os.MkdirAll(filepath.Dir(stubBin), 0o755); err != nil {
+        t.Fatalf("gagal membuat folder stub cloudflared: %v", err)
+    }
+    if err := os.WriteFile(stubBin, []byte("MZ-stub"), 0o644); err != nil {
+        t.Fatalf("gagal membuat stub cloudflared.exe: %v", err)
+    }
+
+    mgr := NewManager(binDir, logsDir)
+    mgr.startTimeout = 8 * time.Second
+    mgr.buildCmd = func(_ string, _ StartOptions) *exec.Cmd {
+        cmd := exec.Command("cmd.exe", "/C", "echo https://demo-lipl-test.trycloudflare.com & ping -n 20 127.0.0.1 >nul")
+        cmd.SysProcAttr = &syscall.SysProcAttr{
+            HideWindow:    true,
+            CreationFlags: createNoWindowFlag,
+        }
+        return cmd
+    }
+    t.Cleanup(func() {
+        _ = mgr.StopAll()
+    })
+
+    info, err := mgr.Start(context.Background(), StartOptions{
+        ProjectID:  "prj_demo",
+        Domain:     "demo.test",
+        TargetURL:  "http://127.0.0.1:80",
+        OriginHost: "demo.test",
+    })
+    if err != nil {
+        t.Fatalf("Manager.Start gagal: %v", err)
+    }
+    if !info.Running || info.PublicURL != "https://demo-lipl-test.trycloudflare.com" || info.PID <= 0 {
+        t.Fatalf("hasil Manager.Start tidak sesuai: %+v", info)
+    }
+
+    status := mgr.Status()
+    if !status.Installed || status.ActiveCount != 1 {
+        t.Fatalf("Status setelah start tidak sesuai: %+v", status)
+    }
+
+    if err := mgr.StopAll(); err != nil {
+        t.Fatalf("StopAll gagal: %v", err)
+    }
+    if after := mgr.Status(); after.ActiveCount != 0 {
+        t.Fatalf("semua tunnel seharusnya berhenti setelah StopAll: %+v", after)
+    }
+}

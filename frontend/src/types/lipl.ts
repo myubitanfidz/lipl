@@ -65,6 +65,24 @@ export interface SSLStatus {
   commonName: string;
 }
 
+export interface TunnelInfo {
+  projectId: string;
+  domain: string;
+  publicUrl: string;
+  targetUrl: string;
+  pid: number;
+  running: boolean;
+  startedAt?: string;
+  lastError?: string;
+}
+
+export interface ShareStatus {
+  installed: boolean;
+  binaryPath: string;
+  activeCount: number;
+  tunnels: TunnelInfo[];
+}
+
 export interface Project {
   id: string;
   name: string;

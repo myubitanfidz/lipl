@@ -11,6 +11,8 @@ import type {
   ProjectSyncResult,
   SSLStatus,
   SetupReport,
+  ShareStatus,
+  TunnelInfo,
   ZipInstallResult,
   ZipPackageInfo,
 } from "../types/lipl";
@@ -25,6 +27,12 @@ interface WailsAppBindings {
   ReloadService(serviceId: string): Promise<void>;
   SetMinimizeToTray(enabled: boolean): Promise<void>;
   QuitApp(): Promise<void>;
+  GetShareStatus(): Promise<ShareStatus>;
+  DownloadCloudflared(): Promise<ShareStatus>;
+  StartProjectShare(projectId: string): Promise<TunnelInfo>;
+  StopProjectShare(projectId: string): Promise<void>;
+  StopAllShares(): Promise<void>;
+  OpenExternalURL(rawUrl: string): Promise<void>;
   GetSSLStatus(): Promise<SSLStatus>;
   TrustLocalRootCA(): Promise<SSLStatus>;
   ToggleProjectSSL(id: string, enabled: boolean): Promise<ProjectSyncResult>;
@@ -98,6 +106,12 @@ export const liplApi: WailsAppBindings = {
   ReloadService: (id) => getApp().ReloadService(id),
   SetMinimizeToTray: (enabled) => getApp().SetMinimizeToTray(enabled),
   QuitApp: () => getApp().QuitApp(),
+  GetShareStatus: () => getApp().GetShareStatus(),
+  DownloadCloudflared: () => getApp().DownloadCloudflared(),
+  StartProjectShare: (projectId) => getApp().StartProjectShare(projectId),
+  StopProjectShare: (projectId) => getApp().StopProjectShare(projectId),
+  StopAllShares: () => getApp().StopAllShares(),
+  OpenExternalURL: (rawUrl) => getApp().OpenExternalURL(rawUrl),
   GetSSLStatus: () => getApp().GetSSLStatus(),
   TrustLocalRootCA: () => getApp().TrustLocalRootCA(),
   ToggleProjectSSL: (id, enabled) => getApp().ToggleProjectSSL(id, enabled),

@@ -19,6 +19,7 @@ import (
     "lipl/internal/db"
     "lipl/internal/drivers"
     "lipl/internal/setup"
+    "lipl/internal/share"
     "lipl/internal/ssl"
     "lipl/internal/sys"
     "lipl/internal/vhost"
@@ -59,6 +60,7 @@ type App struct {
     registry    *vhost.Registry
     vhostGen    *vhost.NginxGenerator
     sslMgr      *ssl.Manager
+    shareMgr    *share.Manager
     tray        *sys.Tray
     quitting    atomic.Bool
     initErr     error
@@ -115,10 +117,14 @@ func (a *App) shutdown(ctx context.Context) {
     a.mu.Lock()
     tray := a.tray
     a.tray = nil
+    shareMgr := a.shareMgr
     a.mu.Unlock()
 
     if tray != nil {
         tray.Close()
+    }
+    if shareMgr != nil {
+        _ = shareMgr.StopAll()
     }
 
     _, _ = a.StopAllServices()
@@ -194,6 +200,8 @@ func (a *App) initializeLocked() error {
         return err
     }
     a.sslMgr = sslMgr
+
+    a.shareMgr = share.NewManager(a.paths.BinDir, a.paths.LogsDir)
 
     gen, err := vhost.NewNginxGenerator(vhost.NginxGeneratorConfig{
         SitesEnabledDir: a.paths.NginxSitesEnabledDir(),
@@ -386,7 +394,6 @@ func (a *App) StartAllServices() (ActionResult, error) {
         return ActionResult{}, err
     }
 
-    // Pastikan vhost proyek & Adminer selalu sinkron sebelum Nginx menyala.
     _ = a.vhostGen.SyncAll(a.registry.List())
 
     ordered := []drivers.ServiceDriver{a.php, a.nginx, a.mysql}
@@ -428,7 +435,7 @@ func (a *App) StartAllServices() (ActionResult, error) {
     }, nil
 }
 
-// StopAllServices mematikan Nginx, PHP pool, dan MySQL secara halus.
+// StopAllServices mematikan tunnel aktif, Nginx, PHP pool, dan MySQL secara halus.
 func (a *App) StopAllServices() (ActionResult, error) {
     a.mu.Lock()
     if a.initErr != nil {
@@ -437,8 +444,15 @@ func (a *App) StopAllServices() (ActionResult, error) {
         return ActionResult{}, err
     }
 
+    shareMgr := a.shareMgr
     ordered := []drivers.ServiceDriver{a.nginx, a.php, a.mysql}
     warnings := make([]string, 0)
+
+    if shareMgr != nil {
+        if err := shareMgr.StopAll(); err != nil {
+            warnings = append(warnings, fmt.Sprintf("Cloudflare Tunnel: %v", err))
+        }
+    }
 
     for _, drv := range ordered {
         if err := drv.Stop(); err != nil {

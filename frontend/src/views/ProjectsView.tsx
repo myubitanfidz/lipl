@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatError, liplApi } from "../lib/wailsBridge";
-import type { Project, SSLStatus } from "../types/lipl";
+import type { Project, SSLStatus, ShareStatus, TunnelInfo } from "../types/lipl";
 
 interface ProjectsViewProps {
   droppedPaths: string[];
@@ -17,18 +17,21 @@ export function ProjectsView({
 }: ProjectsViewProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [sslStatus, setSSLStatus] = useState<SSLStatus | null>(null);
+  const [shareStatus, setShareStatus] = useState<ShareStatus | null>(null);
   const [customDomain, setCustomDomain] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
-      const [list, ssl] = await Promise.all([
+      const [list, ssl, share] = await Promise.all([
         liplApi.ListProjects(),
         liplApi.GetSSLStatus(),
+        liplApi.GetShareStatus(),
       ]);
       setProjects(list);
       setSSLStatus(ssl);
+      setShareStatus(share);
     } catch (err) {
       onNotify("err", formatError(err));
     }
@@ -36,11 +39,26 @@ export function ProjectsView({
 
   useEffect(() => {
     void loadData();
+    const timer = window.setInterval(() => {
+      liplApi
+        .GetShareStatus()
+        .then(setShareStatus)
+        .catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(timer);
   }, [loadData]);
+
+  const tunnelByProject = useMemo(() => {
+    const map = new Map<string, TunnelInfo>();
+    for (const t of shareStatus?.tunnels ?? []) {
+      map.set(t.projectId, t);
+    }
+    return map;
+  }, [shareStatus]);
 
   const registerFolder = useCallback(
     async (folderPath: string, domainOverride: string) => {
-      setBusy(true);
+      setBusyKey("add-project");
       try {
         const res = await liplApi.AddProject(folderPath, domainOverride);
         setProjects(res.projects);
@@ -55,7 +73,7 @@ export function ProjectsView({
       } catch (err) {
         onNotify("err", formatError(err));
       } finally {
-        setBusy(false);
+        setBusyKey(null);
       }
     },
     [onNotify, onRefreshDashboard]
@@ -83,7 +101,7 @@ export function ProjectsView({
   };
 
   const handleTrustRootCA = async () => {
-    setBusy(true);
+    setBusyKey("trust-ca");
     try {
       const next = await liplApi.TrustLocalRootCA();
       setSSLStatus(next);
@@ -95,12 +113,70 @@ export function ProjectsView({
     } catch (err) {
       onNotify("err", formatError(err));
     } finally {
-      setBusy(false);
+      setBusyKey(null);
+    }
+  };
+
+  const handleDownloadCloudflared = async () => {
+    setBusyKey("download-cf");
+    try {
+      const next = await liplApi.DownloadCloudflared();
+      setShareStatus(next);
+      onNotify("ok", "cloudflared.exe berhasil diunduh dan siap dipakai untuk Share Publik.");
+    } catch (err) {
+      onNotify("err", formatError(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleToggleShare = async (project: Project) => {
+    const activeTunnel = tunnelByProject.get(project.id);
+    setBusyKey(`share-${project.id}`);
+    try {
+      if (activeTunnel) {
+        await liplApi.StopProjectShare(project.id);
+        const next = await liplApi.GetShareStatus();
+        setShareStatus(next);
+        onNotify("ok", `Share publik untuk ${project.domain} dihentikan.`);
+      } else {
+        const tunnel = await liplApi.StartProjectShare(project.id);
+        const next = await liplApi.GetShareStatus();
+        setShareStatus(next);
+        onNotify("ok", `Proyek ${project.domain} aktif di ${tunnel.publicUrl}`);
+      }
+    } catch (err) {
+      onNotify("err", formatError(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleStopAllShares = async () => {
+    setBusyKey("stop-all-shares");
+    try {
+      await liplApi.StopAllShares();
+      const next = await liplApi.GetShareStatus();
+      setShareStatus(next);
+      onNotify("ok", "Seluruh Cloudflare Quick Tunnel telah dihentikan.");
+    } catch (err) {
+      onNotify("err", formatError(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCopyURL = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      onNotify("ok", `URL disalin: ${url}`);
+    } catch {
+      onNotify("warn", `Salin manual URL berikut: ${url}`);
     }
   };
 
   const handleToggleSSL = async (project: Project) => {
-    setBusy(true);
+    setBusyKey(`ssl-${project.id}`);
     try {
       const nextEnabled = !project.sslEnabled;
       const res = await liplApi.ToggleProjectSSL(project.id, nextEnabled);
@@ -121,12 +197,12 @@ export function ProjectsView({
     } catch (err) {
       onNotify("err", formatError(err));
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
 
   const handleRelocate = async (project: Project) => {
-    setBusy(true);
+    setBusyKey(`relocate-${project.id}`);
     try {
       const newFolder = await liplApi.PickFolderDialog(`Pindahkan Lokasi ${project.domain}`);
       if (!newFolder) {
@@ -141,15 +217,17 @@ export function ProjectsView({
     } catch (err) {
       onNotify("err", formatError(err));
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
 
   const handleRemove = async (project: Project) => {
-    setBusy(true);
+    setBusyKey(`remove-${project.id}`);
     try {
       const res = await liplApi.RemoveProject(project.id);
       setProjects(res.projects);
+      const nextShare = await liplApi.GetShareStatus();
+      setShareStatus(nextShare);
       await onRefreshDashboard();
       onNotify(
         res.warning ? "warn" : "ok",
@@ -158,12 +236,12 @@ export function ProjectsView({
     } catch (err) {
       onNotify("err", formatError(err));
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
 
   const handleSyncHosts = async () => {
-    setBusy(true);
+    setBusyKey("sync-hosts");
     try {
       const res = await liplApi.SyncAllVHostsAndHosts();
       setProjects(res.projects);
@@ -175,9 +253,11 @@ export function ProjectsView({
     } catch (err) {
       onNotify("err", formatError(err));
     } finally {
-      setBusy(false);
+      setBusyKey(null);
     }
   };
+
+  const isBusy = busyKey !== null;
 
   return (
     <div>
@@ -185,23 +265,19 @@ export function ProjectsView({
         <div>
           <h2 className="page-title">Proyek Lintas Drive</h2>
           <p className="page-desc">
-            Tarik folder proyek dari partisi mana saja untuk auto virtual host .test dan HTTPS lokal.
+            Tarik folder proyek dari partisi mana saja untuk vhost .test, HTTPS lokal, dan Share
+            Publik.
           </p>
         </div>
 
         <div className="btn-row">
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={handleSyncHosts}
-          >
+          <button type="button" className="btn" disabled={isBusy} onClick={handleSyncHosts}>
             Sinkronkan Hosts & VHost
           </button>
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy}
+            disabled={isBusy}
             onClick={handlePickAndAdd}
           >
             Pilih Folder Proyek
@@ -234,12 +310,61 @@ export function ProjectsView({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={busy}
+              disabled={isBusy}
               onClick={handleTrustRootCA}
             >
-              Pasang Root CA ke Windows
+              {busyKey === "trust-ca" ? "Memasang..." : "Pasang Root CA ke Windows"}
             </button>
           )}
+        </div>
+      </div>
+
+      <div className={`banner ${shareStatus?.installed ? "banner-info" : "banner-warn"}`}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div>
+            <strong>Share Publik (Cloudflare Quick Tunnel): </strong>
+            {shareStatus?.installed ? (
+              <span>
+                Siap dipakai tanpa akun Cloudflare ({shareStatus.activeCount} tunnel aktif).
+              </span>
+            ) : (
+              <span>
+                Binary <span className="mono">cloudflared.exe</span> belum terpasang. Unduh satu
+                klik untuk membagikan proyek ke internet.
+              </span>
+            )}
+          </div>
+          <div className="btn-row">
+            {!shareStatus?.installed ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={isBusy}
+                onClick={handleDownloadCloudflared}
+              >
+                {busyKey === "download-cf" ? "Mengunduh..." : "Unduh cloudflared Otomatis"}
+              </button>
+            ) : (
+              shareStatus.activeCount > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  disabled={isBusy}
+                  onClick={handleStopAllShares}
+                >
+                  Hentikan Semua Tunnel
+                </button>
+              )
+            )}
+          </div>
         </div>
       </div>
 
@@ -279,80 +404,143 @@ export function ProjectsView({
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {projects.map((project) => (
-            <div className="card" key={project.id}>
-              <div className="card-top">
-                <div>
-                  <h3 className="card-title">
-                    {project.sslEnabled ? "https://" : "http://"}
-                    {project.domain}
-                  </h3>
-                  <div className="mono muted" style={{ marginTop: 2 }}>
-                    {project.rootPath}
+          {projects.map((project) => {
+            const activeTunnel = tunnelByProject.get(project.id);
+            const sharingThis = busyKey === `share-${project.id}`;
+
+            return (
+              <div className="card" key={project.id}>
+                <div className="card-top">
+                  <div>
+                    <h3 className="card-title">
+                      {project.sslEnabled ? "https://" : "http://"}
+                      {project.domain}
+                    </h3>
+                    <div className="mono muted" style={{ marginTop: 2 }}>
+                      {project.rootPath}
+                    </div>
+                  </div>
+                  <div className="btn-row">
+                    {activeTunnel && <span className="pill pill-ok">Publik Aktif</span>}
+                    <span className={`pill ${project.sslEnabled ? "pill-ok" : "pill-muted"}`}>
+                      {project.sslEnabled ? "HTTPS" : "HTTP"}
+                    </span>
+                    <span className="pill pill-ok">{project.framework}</span>
                   </div>
                 </div>
+
+                <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>
+                  Document Root: <span className="mono">{project.documentRoot}</span>
+                </div>
+
+                {activeTunnel && (
+                  <div className="banner banner-info" style={{ marginBottom: 12, padding: "10px 12px" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 12 }} className="muted">
+                          URL Publik Sementara (berhenti otomatis saat ditutup):
+                        </div>
+                        <div className="mono" style={{ fontWeight: 600 }}>
+                          {activeTunnel.publicUrl}
+                        </div>
+                      </div>
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => void handleCopyURL(activeTunnel.publicUrl)}
+                        >
+                          Salin URL
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() =>
+                            liplApi
+                              .OpenExternalURL(activeTunnel.publicUrl)
+                              .catch((err) => onNotify("err", formatError(err)))
+                          }
+                        >
+                          Buka URL Publik
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div className="btn-row">
-                  <span className={`pill ${project.sslEnabled ? "pill-ok" : "pill-muted"}`}>
-                    {project.sslEnabled ? "HTTPS" : "HTTP"}
-                  </span>
-                  <span className="pill pill-ok">{project.framework}</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() =>
+                      liplApi
+                        .OpenProjectInBrowser(project.domain)
+                        .catch((err) => onNotify("err", formatError(err)))
+                    }
+                  >
+                    Buka Browser
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${activeTunnel ? "btn-danger" : "btn-success"}`}
+                    disabled={isBusy || (!activeTunnel && !shareStatus?.installed)}
+                    onClick={() => handleToggleShare(project)}
+                  >
+                    {sharingThis
+                      ? activeTunnel
+                        ? "Menghentikan..."
+                        : "Membuka Tunnel..."
+                      : activeTunnel
+                        ? "Hentikan Share"
+                        : "Share Publik"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${project.sslEnabled ? "" : "btn-success"}`}
+                    disabled={isBusy}
+                    onClick={() => handleToggleSSL(project)}
+                  >
+                    {project.sslEnabled ? "Matikan HTTPS" : "Aktifkan HTTPS"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      liplApi
+                        .OpenFolderInExplorer(project.rootPath)
+                        .catch((err) => onNotify("err", formatError(err)))
+                    }
+                  >
+                    Buka Folder
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={isBusy}
+                    onClick={() => handleRelocate(project)}
+                  >
+                    Ubah Lokasi
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    disabled={isBusy}
+                    onClick={() => handleRemove(project)}
+                  >
+                    Hapus
+                  </button>
                 </div>
               </div>
-
-              <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>
-                Document Root: <span className="mono">{project.documentRoot}</span>
-              </div>
-
-              <div className="btn-row">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={() =>
-                    liplApi
-                      .OpenProjectInBrowser(project.domain)
-                      .catch((err) => onNotify("err", formatError(err)))
-                  }
-                >
-                  Buka Browser
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${project.sslEnabled ? "" : "btn-success"}`}
-                  disabled={busy}
-                  onClick={() => handleToggleSSL(project)}
-                >
-                  {project.sslEnabled ? "Matikan HTTPS" : "Aktifkan HTTPS"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() =>
-                    liplApi
-                      .OpenFolderInExplorer(project.rootPath)
-                      .catch((err) => onNotify("err", formatError(err)))
-                  }
-                >
-                  Buka Folder
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={busy}
-                  onClick={() => handleRelocate(project)}
-                >
-                  Ubah Lokasi
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger"
-                  disabled={busy}
-                  onClick={() => handleRemove(project)}
-                >
-                  Hapus
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

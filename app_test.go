@@ -59,6 +59,14 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
         t.Fatalf("hasil AddProject tidak sesuai: %+v", addRes.Project)
     }
 
+    // Share proyek saat Nginx berhenti harus ditolak dengan pesan yang jelas.
+    if _, err := app.StartProjectShare(addRes.Project.ID); err == nil {
+        t.Fatalf("StartProjectShare seharusnya gagal saat Nginx belum berjalan")
+    }
+    if shareSt, err := app.GetShareStatus(); err != nil || shareSt.ActiveCount != 0 {
+        t.Fatalf("GetShareStatus tidak sesuai: %+v (%v)", shareSt, err)
+    }
+
     vhostFile := filepath.Join(runtimeRoot, "etc", "nginx", "sites-enabled", "auto.portal-uks.test.conf")
     if _, err := os.Stat(vhostFile); err != nil {
         t.Fatalf("file vhost %s seharusnya terbentuk: %v", vhostFile, err)

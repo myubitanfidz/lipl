@@ -20,6 +20,7 @@ import (
     "lipl/internal/drivers"
     "lipl/internal/installer"
     "lipl/internal/setup"
+    "lipl/internal/share"
     "lipl/internal/ssl"
     "lipl/internal/sys"
     "lipl/internal/vhost"
@@ -81,6 +82,116 @@ type LogContent struct {
     SourceID string   `json:"sourceId"`
     Path     string   `json:"path"`
     Lines    []string `json:"lines"`
+}
+
+// GetShareStatus mengembalikan status ketersediaan cloudflared dan daftar Quick Tunnel aktif.
+func (a *App) GetShareStatus() (share.Status, error) {
+    a.mu.Lock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.mu.Unlock()
+        return share.Status{}, err
+    }
+    mgr := a.shareMgr
+    a.mu.Unlock()
+
+    return mgr.Status(), nil
+}
+
+// DownloadCloudflared mengunduh binary resmi cloudflared-windows-amd64.exe ke runtime/bin/cloudflared.
+func (a *App) DownloadCloudflared() (share.Status, error) {
+    a.mu.Lock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.mu.Unlock()
+        return share.Status{}, err
+    }
+    mgr := a.shareMgr
+    a.mu.Unlock()
+
+    if _, err := mgr.DownloadBinary(context.Background()); err != nil {
+        return share.Status{}, err
+    }
+    return mgr.Status(), nil
+}
+
+// StartProjectShare membuka Cloudflare Quick Tunnel sementara ke vhost lokal proyek.
+func (a *App) StartProjectShare(projectID string) (share.TunnelInfo, error) {
+    a.mu.Lock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.mu.Unlock()
+        return share.TunnelInfo{}, err
+    }
+
+    project, ok := a.registry.Get(projectID)
+    if !ok {
+        a.mu.Unlock()
+        return share.TunnelInfo{}, fmt.Errorf("proyek dengan ID %q tidak ditemukan", projectID)
+    }
+    if !a.nginx.Status().Running {
+        a.mu.Unlock()
+        return share.TunnelInfo{}, errors.New("Nginx sedang berhenti; nyalakan layanan terlebih dahulu sebelum membagikan proyek")
+    }
+
+    httpPort := a.cfg.Ports.HTTP
+    httpsPort := a.cfg.Ports.HTTPS
+    mgr := a.shareMgr
+    a.mu.Unlock()
+
+    targetURL := fmt.Sprintf("http://127.0.0.1:%d", httpPort)
+    if project.SSLEnabled {
+        targetURL = fmt.Sprintf("https://127.0.0.1:%d", httpsPort)
+    }
+
+    return mgr.Start(context.Background(), share.StartOptions{
+        ProjectID:  project.ID,
+        Domain:     project.Domain,
+        TargetURL:  targetURL,
+        OriginHost: project.Domain,
+        UseHTTPS:   project.SSLEnabled,
+    })
+}
+
+// StopProjectShare menghentikan Cloudflare Quick Tunnel milik satu proyek.
+func (a *App) StopProjectShare(projectID string) error {
+    a.mu.Lock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.mu.Unlock()
+        return err
+    }
+    mgr := a.shareMgr
+    a.mu.Unlock()
+
+    return mgr.Stop(projectID)
+}
+
+// StopAllShares menghentikan seluruh Cloudflare Quick Tunnel aktif.
+func (a *App) StopAllShares() error {
+    a.mu.Lock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.mu.Unlock()
+        return err
+    }
+    mgr := a.shareMgr
+    a.mu.Unlock()
+
+    return mgr.StopAll()
+}
+
+// OpenExternalURL membuka URL publik (khusus skema http:// atau https://) di browser default.
+func (a *App) OpenExternalURL(rawURL string) error {
+    cleaned := strings.TrimSpace(rawURL)
+    if !strings.HasPrefix(cleaned, "https://") && !strings.HasPrefix(cleaned, "http://") {
+        return errors.New("URL harus diawali http:// atau https://")
+    }
+
+    a.mu.Lock()
+    ctx := a.ctx
+    a.mu.Unlock()
+    return openURL(ctx, cleaned)
 }
 
 // GetSSLStatus mengembalikan status Root CA lokal dan kepercayaannya pada Windows.
@@ -284,7 +395,6 @@ func (a *App) InstallBinaryZip(zipPath string, activateAfterInstall bool) (insta
             restartDriver = a.mysql
         }
     case installer.KindPHP:
-        // Hentikan PHP pool hanya jika mengganti versi yang sedang aktif atau akan langsung diaktifkan.
         sameActive := strings.EqualFold(a.cfg.ActivePHPVersion, info.VersionName)
         if (sameActive || activateAfterInstall) && a.php.Status().Running {
             if err := a.php.Stop(); err != nil {
@@ -389,13 +499,18 @@ func (a *App) RelocateProject(id string, newRootPath string) (ProjectSyncResult,
     return result, nil
 }
 
-// RemoveProject menghapus proyek dari Registry, membersihkan vhost auto, dan menyinkronkan hosts.
+// RemoveProject menghentikan tunnel terkait jika ada, menghapus proyek dari Registry,
+// membersihkan vhost auto, dan menyinkronkan hosts.
 func (a *App) RemoveProject(id string) (ProjectSyncResult, error) {
     a.mu.Lock()
     defer a.mu.Unlock()
 
     if a.initErr != nil {
         return ProjectSyncResult{}, a.initErr
+    }
+
+    if a.shareMgr != nil {
+        _ = a.shareMgr.Stop(id)
     }
 
     removed, err := a.registry.Remove(id)
@@ -690,6 +805,12 @@ func (a *App) GetModulesState() (ModulesState, error) {
     nginxSt := a.nginx.Status()
     phpSt := a.php.Status()
     mysqlSt := a.mysql.Status()
+    shareSt := a.shareMgr.Status()
+
+    cloudflaredPath := shareSt.BinaryPath
+    if cloudflaredPath == "" {
+        cloudflaredPath = a.shareMgr.ManagedBinaryPath()
+    }
 
     modules := []ModuleCard{
         {
@@ -718,6 +839,15 @@ func (a *App) GetModulesState() (ModulesState, error) {
             Active:      mysqlSt.Running,
             Description: "Database relasional utama dengan inisialisasi otomatis dan graceful stop.",
             BinaryPath:  a.paths.MySQLBinary(),
+        },
+        {
+            ID:          "cloudflared",
+            Name:        "Cloudflare Tunnel",
+            Category:    "Share Publik",
+            Installed:   shareSt.Installed,
+            Active:      shareSt.ActiveCount > 0,
+            Description: "Berbagi proyek lokal ke URL publik HTTPS sementara (trycloudflare.com) tanpa akun.",
+            BinaryPath:  cloudflaredPath,
         },
         {
             ID:          "postgresql",
@@ -821,6 +951,7 @@ func (a *App) GetLogSources() []LogSource {
         {ID: "nginx-access", Label: "Nginx Access", Path: filepath.Join(logsDir, "nginx-access.log")},
         {ID: "php-cgi", Label: "PHP-CGI", Path: filepath.Join(logsDir, "php-cgi.log")},
         {ID: "mysql-error", Label: "MySQL Error", Path: filepath.Join(logsDir, "mysql-error.log")},
+        {ID: "cloudflared", Label: "Cloudflare Tunnel", Path: filepath.Join(logsDir, "cloudflared.log")},
     }
 }
 
