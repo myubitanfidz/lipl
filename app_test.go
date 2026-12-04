@@ -3,6 +3,7 @@
 package main
 
 import (
+    "archive/zip"
     "os"
     "path/filepath"
     "strings"
@@ -13,7 +14,6 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
     baseDir := t.TempDir()
     runtimeRoot := filepath.Join(baseDir, "runtime")
 
-    // Siapkan stub adminer.php untuk memverifikasi auto-vhost db.test dan launcher index.php.
     adminerDir := filepath.Join(runtimeRoot, "bin", "adminer")
     if err := os.MkdirAll(adminerDir, 0o755); err != nil {
         t.Fatalf("gagal membuat folder adminer uji: %v", err)
@@ -122,6 +122,50 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
     }
     if _, err := os.Stat(vhostFile); !os.IsNotExist(err) {
         t.Fatalf("file vhost seharusnya terhapus setelah RemoveProject")
+    }
+}
+
+func TestAppInstallBinaryZipActivatesPHPVersion(t *testing.T) {
+    baseDir := t.TempDir()
+    runtimeRoot := filepath.Join(baseDir, "runtime")
+    app := newAppWithRuntimeRoot(runtimeRoot)
+
+    zipPath := filepath.Join(baseDir, "php-8.4.7-nts-Win32-vs17-x64.zip")
+    out, err := os.Create(zipPath)
+    if err != nil {
+        t.Fatalf("gagal membuat zip PHP uji: %v", err)
+    }
+    zw := zip.NewWriter(out)
+    for name, body := range map[string]string{
+        "php.exe":               "cli",
+        "php-cgi.exe":           "cgi",
+        "php.ini-development":   "[PHP]\r\n;extension_dir = \"ext\"\r\n;extension=pdo_mysql\r\n",
+        "ext/php_pdo_mysql.dll": "dll",
+        "dev/php8.lib":          "skip",
+    } {
+        w, err := zw.Create(name)
+        if err != nil {
+            t.Fatalf("gagal menambah %s ke zip: %v", name, err)
+        }
+        _, _ = w.Write([]byte(body))
+    }
+    _ = zw.Close()
+    _ = out.Close()
+
+    res, err := app.InstallBinaryZip(zipPath, true)
+    if err != nil {
+        t.Fatalf("InstallBinaryZip gagal: %v", err)
+    }
+    if !res.Activated || res.VersionName != "php-8.4.7" {
+        t.Fatalf("hasil InstallBinaryZip tidak sesuai: %+v", res)
+    }
+
+    modState, err := app.GetModulesState()
+    if err != nil {
+        t.Fatalf("GetModulesState gagal: %v", err)
+    }
+    if modState.ActivePHPVersion != "php-8.4.7" {
+        t.Fatalf("ActivePHPVersion seharusnya php-8.4.7, dapat %q", modState.ActivePHPVersion)
     }
 }
 

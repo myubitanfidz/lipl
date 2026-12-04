@@ -11,6 +11,8 @@ import type {
   ProjectSyncResult,
   SSLStatus,
   SetupReport,
+  ZipInstallResult,
+  ZipPackageInfo,
 } from "../types/lipl";
 
 interface WailsAppBindings {
@@ -29,7 +31,10 @@ interface WailsAppBindings {
   ListProjects(): Promise<Project[]>;
   PickFolderDialog(title: string): Promise<string>;
   PickSQLFileDialog(title: string): Promise<string>;
+  PickZipFileDialog(title: string): Promise<string>;
   SaveSQLFileDialog(defaultFilename: string): Promise<string>;
+  InspectBinaryZip(zipPath: string): Promise<ZipPackageInfo>;
+  InstallBinaryZip(zipPath: string, activateAfterInstall: boolean): Promise<ZipInstallResult>;
   AddProject(rootPath: string, customDomain: string): Promise<ProjectSyncResult>;
   RelocateProject(id: string, newRootPath: string): Promise<ProjectSyncResult>;
   RemoveProject(id: string): Promise<ProjectSyncResult>;
@@ -99,7 +104,11 @@ export const liplApi: WailsAppBindings = {
   ListProjects: () => getApp().ListProjects(),
   PickFolderDialog: (title) => getApp().PickFolderDialog(title),
   PickSQLFileDialog: (title) => getApp().PickSQLFileDialog(title),
+  PickZipFileDialog: (title) => getApp().PickZipFileDialog(title),
   SaveSQLFileDialog: (defaultFilename) => getApp().SaveSQLFileDialog(defaultFilename),
+  InspectBinaryZip: (zipPath) => getApp().InspectBinaryZip(zipPath),
+  InstallBinaryZip: (zipPath, activateAfterInstall) =>
+    getApp().InstallBinaryZip(zipPath, activateAfterInstall),
   AddProject: (rootPath, customDomain) => getApp().AddProject(rootPath, customDomain),
   RelocateProject: (id, newRootPath) => getApp().RelocateProject(id, newRootPath),
   RemoveProject: (id) => getApp().RemoveProject(id),

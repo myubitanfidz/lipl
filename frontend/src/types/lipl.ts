@@ -139,6 +139,34 @@ export interface ModulesState {
   modules: ModuleCard[];
 }
 
+export interface ZipPackageInfo {
+  zipPath: string;
+  fileName: string;
+  kind: "php" | "nginx" | "mysql";
+  displayName: string;
+  versionName: string;
+  totalFiles: number;
+  keptFiles: number;
+  trimmedFiles: number;
+  rawSizeMb: number;
+  trimmedSizeMb: number;
+  savedSizeMb: number;
+}
+
+export interface ZipInstallResult {
+  kind: "php" | "nginx" | "mysql";
+  displayName: string;
+  versionName: string;
+  targetDir: string;
+  keptFiles: number;
+  trimmedFiles: number;
+  installedSizeMb: number;
+  savedSizeMb: number;
+  activated: boolean;
+  restarted: boolean;
+  message: string;
+}
+
 export interface LogSource {
   id: string;
   label: string;

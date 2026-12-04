@@ -23,6 +23,7 @@ export default function App() {
   const [dashboard, setDashboard] = useState<DashboardState | null>(null);
   const [droppedPaths, setDroppedPaths] = useState<string[]>([]);
   const [droppedSQLPath, setDroppedSQLPath] = useState<string | null>(null);
+  const [droppedZipPath, setDroppedZipPath] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const notify = useCallback((tone: "ok" | "warn" | "err", message: string) => {
@@ -52,14 +53,20 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [refreshDashboard]);
 
-  // Arahkan file .sql yang dijatuhkan ke menu Database, dan folder ke menu Proyek.
+  // Arahkan file .zip ke Modul & Versi, .sql ke Database, dan folder ke Proyek.
   useEffect(() => {
     return subscribeWailsEvent<string[]>("lipl:file-drop", (paths) => {
       if (!Array.isArray(paths) || paths.length === 0) {
         return;
       }
       const firstPath = paths[0];
-      if (firstPath.toLowerCase().endsWith(".sql")) {
+      const lower = firstPath.toLowerCase();
+      if (lower.endsWith(".zip")) {
+        setPage("modules");
+        setDroppedZipPath(firstPath);
+        return;
+      }
+      if (lower.endsWith(".sql")) {
         setPage("database");
         setDroppedSQLPath(firstPath);
         return;
@@ -69,7 +76,6 @@ export default function App() {
     });
   }, []);
 
-  // Sinkronkan dashboard segera bila pengguna menekan Start All / Stop All dari System Tray.
   useEffect(() => {
     return subscribeWailsEvent<TrayNoticeEvent>("lipl:state-changed", (payload) => {
       void refreshDashboard();
@@ -85,6 +91,10 @@ export default function App() {
 
   const consumeSQLDrop = useCallback(() => {
     setDroppedSQLPath(null);
+  }, []);
+
+  const consumeZipDrop = useCallback(() => {
+    setDroppedZipPath(null);
   }, []);
 
   const handleToggleMinimizeToTray = useCallback(
@@ -146,6 +156,8 @@ export default function App() {
           )}
           {page === "modules" && (
             <ModulesView
+              droppedZipPath={droppedZipPath}
+              onConsumeZipDrop={consumeZipDrop}
               onRefreshDashboard={refreshDashboard}
               onNotify={notify}
             />

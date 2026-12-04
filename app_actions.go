@@ -18,6 +18,8 @@ import (
     "lipl/internal/core"
     "lipl/internal/db"
     "lipl/internal/drivers"
+    "lipl/internal/installer"
+    "lipl/internal/setup"
     "lipl/internal/ssl"
     "lipl/internal/sys"
     "lipl/internal/vhost"
@@ -205,6 +207,23 @@ func (a *App) PickSQLFileDialog(title string) (string, error) {
     })
 }
 
+// PickZipFileDialog membuka dialog native Windows untuk memilih file .zip binary server.
+func (a *App) PickZipFileDialog(title string) (string, error) {
+    if err := a.ensureWailsContext(); err != nil {
+        return "", err
+    }
+    if strings.TrimSpace(title) == "" {
+        title = "Pilih Arsip ZIP PHP NTS, Nginx, atau MySQL"
+    }
+
+    return wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+        Title: title,
+        Filters: []wailsRuntime.FileFilter{
+            {DisplayName: "Arsip ZIP (*.zip)", Pattern: "*.zip"},
+        },
+    })
+}
+
 // SaveSQLFileDialog membuka dialog native Windows untuk menentukan lokasi simpan ekspor .sql.
 func (a *App) SaveSQLFileDialog(defaultFilename string) (string, error) {
     if err := a.ensureWailsContext(); err != nil {
@@ -224,6 +243,111 @@ func (a *App) SaveSQLFileDialog(defaultFilename string) (string, error) {
             {DisplayName: "File SQL (*.sql)", Pattern: "*.sql"},
         },
     })
+}
+
+// InspectBinaryZip menganalisis isi file ZIP tanpa mengekstrak untuk pratinjau di UI.
+func (a *App) InspectBinaryZip(zipPath string) (installer.PackageInfo, error) {
+    return installer.InspectZip(zipPath)
+}
+
+// InstallBinaryZip mengekstrak dan memangkas arsip ZIP PHP NTS, Nginx, atau MySQL ke runtime/bin,
+// menghentikan sementara layanan terkait bila sedang aktif, dan menyalakannya kembali sesudah swap.
+func (a *App) InstallBinaryZip(zipPath string, activateAfterInstall bool) (installer.InstallResult, error) {
+    info, err := installer.InspectZip(zipPath)
+    if err != nil {
+        return installer.InstallResult{}, err
+    }
+
+    a.mu.Lock()
+    if a.initErr != nil {
+        initErr := a.initErr
+        a.mu.Unlock()
+        return installer.InstallResult{}, initErr
+    }
+
+    var restartDriver drivers.ServiceDriver
+    switch info.Kind {
+    case installer.KindNginx:
+        if a.nginx.Status().Running {
+            if err := a.nginx.Stop(); err != nil {
+                a.mu.Unlock()
+                return installer.InstallResult{}, fmt.Errorf("gagal menghentikan Nginx sebelum pembaruan: %w", err)
+            }
+            restartDriver = a.nginx
+        }
+    case installer.KindMySQL:
+        if a.mysql.Status().Running {
+            if err := a.mysql.Stop(); err != nil {
+                a.mu.Unlock()
+                return installer.InstallResult{}, fmt.Errorf("gagal menghentikan MySQL sebelum pembaruan: %w", err)
+            }
+            restartDriver = a.mysql
+        }
+    case installer.KindPHP:
+        // Hentikan PHP pool hanya jika mengganti versi yang sedang aktif atau akan langsung diaktifkan.
+        sameActive := strings.EqualFold(a.cfg.ActivePHPVersion, info.VersionName)
+        if (sameActive || activateAfterInstall) && a.php.Status().Running {
+            if err := a.php.Stop(); err != nil {
+                a.mu.Unlock()
+                return installer.InstallResult{}, fmt.Errorf("gagal menghentikan worker PHP sebelum pembaruan: %w", err)
+            }
+            restartDriver = a.php
+        }
+    }
+
+    res, installErr := installer.InstallZip(installer.InstallOptions{
+        ZipPath: zipPath,
+        BinDir:  a.paths.BinDir,
+        TmpDir:  a.paths.TmpDir,
+    })
+    if installErr != nil {
+        if restartDriver != nil {
+            _ = restartDriver.Start()
+        }
+        a.mu.Unlock()
+        a.refreshTrayTooltip()
+        return installer.InstallResult{}, installErr
+    }
+
+    if info.Kind == installer.KindPHP {
+        shouldActivate := activateAfterInstall || a.cfg.ActivePHPVersion == ""
+        if shouldActivate {
+            targetDir, err := sys.SwitchPHPVersion(a.paths.PHPDir(), res.VersionName)
+            if err != nil {
+                a.mu.Unlock()
+                return res, fmt.Errorf("paket PHP terpasang, tetapi gagal memindahkan junction aktif: %w", err)
+            }
+            if err := a.php.InitIfNeeded(); err != nil {
+                a.mu.Unlock()
+                return res, fmt.Errorf("paket PHP terpasang, tetapi inisialisasi php.ini gagal: %w", err)
+            }
+            iniPath := filepath.Join(targetDir, "php.ini")
+            if _, statErr := os.Stat(iniPath); statErr == nil {
+                _, _ = sys.EnableAvailableExtensions(iniPath, targetDir, setup.DefaultPHPExtensions)
+            }
+
+            a.cfg.ActivePHPVersion = res.VersionName
+            cfgPath := filepath.Join(a.paths.Root, "config", "app.json")
+            if err := config.Save(cfgPath, a.cfg); err != nil {
+                a.mu.Unlock()
+                return res, fmt.Errorf("paket PHP terpasang, tetapi gagal menyimpan app.json: %w", err)
+            }
+            res.Activated = true
+        }
+    }
+
+    if restartDriver != nil {
+        if err := restartDriver.Start(); err != nil {
+            a.mu.Unlock()
+            a.refreshTrayTooltip()
+            return res, fmt.Errorf("paket berhasil dipasang, tetapi gagal menyalakan kembali %s: %w", restartDriver.DisplayName(), err)
+        }
+        res.Restarted = true
+    }
+
+    a.mu.Unlock()
+    a.refreshTrayTooltip()
+    return res, nil
 }
 
 // AddProject mendaftarkan folder proyek baru, mencetak vhost Nginx, reload Nginx bila aktif,
