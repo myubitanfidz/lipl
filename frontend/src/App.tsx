@@ -22,6 +22,7 @@ export default function App() {
   const [page, setPage] = useState<NavPage>("home");
   const [dashboard, setDashboard] = useState<DashboardState | null>(null);
   const [droppedPaths, setDroppedPaths] = useState<string[]>([]);
+  const [droppedSQLPath, setDroppedSQLPath] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const notify = useCallback((tone: "ok" | "warn" | "err", message: string) => {
@@ -51,13 +52,20 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [refreshDashboard]);
 
-  // Terima event drag-and-drop path absolut dari Windows Explorer lalu arahkan ke menu Proyek.
+  // Arahkan file .sql yang dijatuhkan ke menu Database, dan folder ke menu Proyek.
   useEffect(() => {
     return subscribeWailsEvent<string[]>("lipl:file-drop", (paths) => {
-      if (Array.isArray(paths) && paths.length > 0) {
-        setPage("projects");
-        setDroppedPaths(paths);
+      if (!Array.isArray(paths) || paths.length === 0) {
+        return;
       }
+      const firstPath = paths[0];
+      if (firstPath.toLowerCase().endsWith(".sql")) {
+        setPage("database");
+        setDroppedSQLPath(firstPath);
+        return;
+      }
+      setPage("projects");
+      setDroppedPaths(paths);
     });
   }, []);
 
@@ -73,6 +81,10 @@ export default function App() {
 
   const consumeDrop = useCallback(() => {
     setDroppedPaths([]);
+  }, []);
+
+  const consumeSQLDrop = useCallback(() => {
+    setDroppedSQLPath(null);
   }, []);
 
   const handleToggleMinimizeToTray = useCallback(
@@ -126,6 +138,8 @@ export default function App() {
           )}
           {page === "database" && (
             <DatabaseView
+              droppedSQLPath={droppedSQLPath}
+              onConsumeSQLDrop={consumeSQLDrop}
               onRefreshDashboard={refreshDashboard}
               onNotify={notify}
             />

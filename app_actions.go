@@ -16,6 +16,7 @@ import (
 
     "lipl/internal/config"
     "lipl/internal/core"
+    "lipl/internal/db"
     "lipl/internal/drivers"
     "lipl/internal/ssl"
     "lipl/internal/sys"
@@ -41,6 +42,8 @@ type DatabaseOverview struct {
     DataDir          string                `json:"dataDir"`
     AdminerAvailable bool                  `json:"adminerAvailable"`
     AdminerPath      string                `json:"adminerPath"`
+    AdminerDomain    string                `json:"adminerDomain"`
+    AdminerURL       string                `json:"adminerUrl"`
 }
 
 // ModuleCard menampilkan modul inti maupun modul opsional masa depan (PostgreSQL, Apache).
@@ -185,6 +188,44 @@ func (a *App) PickFolderDialog(title string) (string, error) {
     })
 }
 
+// PickSQLFileDialog membuka dialog native Windows untuk memilih file .sql.
+func (a *App) PickSQLFileDialog(title string) (string, error) {
+    if err := a.ensureWailsContext(); err != nil {
+        return "", err
+    }
+    if strings.TrimSpace(title) == "" {
+        title = "Pilih File SQL untuk Diimpor"
+    }
+
+    return wailsRuntime.OpenFileDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+        Title: title,
+        Filters: []wailsRuntime.FileFilter{
+            {DisplayName: "File SQL (*.sql)", Pattern: "*.sql"},
+        },
+    })
+}
+
+// SaveSQLFileDialog membuka dialog native Windows untuk menentukan lokasi simpan ekspor .sql.
+func (a *App) SaveSQLFileDialog(defaultFilename string) (string, error) {
+    if err := a.ensureWailsContext(); err != nil {
+        return "", err
+    }
+    if strings.TrimSpace(defaultFilename) == "" {
+        defaultFilename = "backup.sql"
+    }
+    if !strings.HasSuffix(strings.ToLower(defaultFilename), ".sql") {
+        defaultFilename += ".sql"
+    }
+
+    return wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
+        Title:           "Simpan Ekspor Database SQL",
+        DefaultFilename: defaultFilename,
+        Filters: []wailsRuntime.FileFilter{
+            {DisplayName: "File SQL (*.sql)", Pattern: "*.sql"},
+        },
+    })
+}
+
 // AddProject mendaftarkan folder proyek baru, mencetak vhost Nginx, reload Nginx bila aktif,
 // lalu mencoba memperbarui file hosts Windows.
 func (a *App) AddProject(rootPath string, customDomain string) (ProjectSyncResult, error) {
@@ -285,11 +326,137 @@ func (a *App) OpenProjectInBrowser(domain string) error {
         }
     }
 
-    if ctx != nil {
-        wailsRuntime.BrowserOpenURL(ctx, url)
-        return nil
+    return openURL(ctx, url)
+}
+
+// OpenAdminer memastikan peluncur lokal & vhost db.test siap, menyinkronkan file hosts
+// hanya jika db.test belum terdaftar, lalu membuka http://db.test di browser.
+func (a *App) OpenAdminer() (ActionResult, error) {
+    a.mu.Lock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.mu.Unlock()
+        return ActionResult{}, err
     }
-    return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+
+    adminerDir := a.adminerDirLocked()
+    if !vhost.HasAdminerBinary(adminerDir) {
+        a.mu.Unlock()
+        return ActionResult{}, fmt.Errorf("file adminer.php tidak ditemukan di %s", adminerDir)
+    }
+
+    syncRes := a.syncVHostsOnlyLocked()
+    warnings := make([]string, 0)
+    if syncRes.Warning != "" {
+        warnings = append(warnings, syncRes.Warning)
+    }
+
+    if !a.nginx.Status().Running || !a.php.Status().Running {
+        warnings = append(warnings, "Pastikan layanan Nginx dan PHP sedang aktif agar http://db.test dapat diakses")
+    }
+
+    needHostsSync := !vhost.HasManagedDomain(vhost.DefaultWindowsHostsPath, vhost.DefaultAdminerDomain)
+    helperPath := a.findHostsHelperPath()
+    tmpDir := a.paths.TmpDir
+    domains := a.collectManagedDomainsLocked()
+    httpPort := a.cfg.Ports.HTTP
+    ctx := a.ctx
+    a.mu.Unlock()
+
+    if needHostsSync {
+        if helperPath == "" {
+            warnings = append(warnings, "lipl-hosts.exe tidak ditemukan; tambahkan 127.0.0.1 db.test secara manual atau bangun ulang helper")
+        } else {
+            uacCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+            err := vhost.RunHostsHelperElevated(uacCtx, helperPath, tmpDir, domains)
+            cancel()
+            if err != nil {
+                if errors.Is(err, vhost.ErrUACCancelled) {
+                    warnings = append(warnings, "Elevasi UAC dibatalkan; domain db.test belum terdaftar di file hosts")
+                } else {
+                    warnings = append(warnings, fmt.Sprintf("Gagal mendaftarkan db.test ke hosts: %v", err))
+                }
+            }
+        }
+    }
+
+    url := formatHTTPURL(vhost.DefaultAdminerDomain, httpPort)
+    if err := openURL(ctx, url); err != nil {
+        return ActionResult{}, err
+    }
+
+    return ActionResult{
+        Success:  len(warnings) == 0,
+        Message:  fmt.Sprintf("Membuka Adminer di %s", url),
+        Warnings: warnings,
+    }, nil
+}
+
+// ListDatabases mengembalikan daftar seluruh database pengguna dari MySQL lokal.
+func (a *App) ListDatabases() ([]db.DatabaseInfo, error) {
+    a.mu.Lock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.mu.Unlock()
+        return nil, err
+    }
+    if !a.mysql.Status().Running {
+        a.mu.Unlock()
+        return []db.DatabaseInfo{}, nil
+    }
+    mgr := a.dbMgr
+    a.mu.Unlock()
+
+    return mgr.ListDatabases(context.Background())
+}
+
+// CreateDatabase membuat database baru pada MySQL lokal.
+func (a *App) CreateDatabase(name string) error {
+    mgr, err := a.requireRunningDBManager()
+    if err != nil {
+        return err
+    }
+    return mgr.CreateDatabase(context.Background(), name)
+}
+
+// DropDatabase menghapus satu database pengguna pada MySQL lokal.
+func (a *App) DropDatabase(name string) error {
+    mgr, err := a.requireRunningDBManager()
+    if err != nil {
+        return err
+    }
+    return mgr.DropDatabase(context.Background(), name)
+}
+
+// ImportDatabaseSQL mengimpor file .sql ke database target secara streaming.
+func (a *App) ImportDatabaseSQL(dbName string, sqlFilePath string) error {
+    mgr, err := a.requireRunningDBManager()
+    if err != nil {
+        return err
+    }
+    return mgr.ImportSQL(context.Background(), dbName, sqlFilePath)
+}
+
+// ExportDatabaseSQL mengekspor satu database ke file .sql secara atomik.
+func (a *App) ExportDatabaseSQL(dbName string, outFilePath string) error {
+    mgr, err := a.requireRunningDBManager()
+    if err != nil {
+        return err
+    }
+    return mgr.ExportSQL(context.Background(), dbName, outFilePath)
+}
+
+func (a *App) requireRunningDBManager() (*db.MySQLManager, error) {
+    a.mu.Lock()
+    defer a.mu.Unlock()
+
+    if a.initErr != nil {
+        return nil, a.initErr
+    }
+    if !a.mysql.Status().Running {
+        return nil, errors.New("MySQL sedang berhenti; nyalakan MySQL terlebih dahulu")
+    }
+    return a.dbMgr, nil
 }
 
 // OpenFolderInExplorer membuka folder tertentu di Windows Explorer.
@@ -349,8 +516,9 @@ func (a *App) GetDatabaseInfo() (DatabaseOverview, error) {
         return DatabaseOverview{}, a.initErr
     }
 
-    adminerPath := filepath.Join(a.paths.BinDir, "adminer", "adminer.php")
-    _, statErr := os.Stat(adminerPath)
+    adminerDir := a.adminerDirLocked()
+    adminerPath := filepath.Join(adminerDir, "adminer.php")
+    available := vhost.HasAdminerBinary(adminerDir)
 
     return DatabaseOverview{
         MySQL:            a.mysql.Status(),
@@ -358,8 +526,10 @@ func (a *App) GetDatabaseInfo() (DatabaseOverview, error) {
         Port:             a.cfg.Ports.MySQL,
         DefaultUser:      "root",
         DataDir:          a.paths.MySQLDataDir(),
-        AdminerAvailable: statErr == nil,
+        AdminerAvailable: available,
         AdminerPath:      adminerPath,
+        AdminerDomain:    vhost.DefaultAdminerDomain,
+        AdminerURL:       formatHTTPURL(vhost.DefaultAdminerDomain, a.cfg.Ports.HTTP),
     }, nil
 }
 
@@ -578,6 +748,14 @@ func (a *App) FreeConflictingPort(port int) error {
     return core.FreePort(port)
 }
 
+func (a *App) collectManagedDomainsLocked() []string {
+    domains := a.registry.Domains()
+    if vhost.HasAdminerBinary(a.adminerDirLocked()) {
+        domains = append(domains, vhost.DefaultAdminerDomain)
+    }
+    return domains
+}
+
 func (a *App) syncVHostsOnlyLocked() ProjectSyncResult {
     projects := a.registry.List()
     warnings := make([]string, 0)
@@ -615,7 +793,7 @@ func (a *App) syncVHostsAndHostsLocked() ProjectSyncResult {
         warnings = append(warnings, "lipl-hosts.exe belum tersedia; vhost Nginx tersimpan namun file hosts belum diperbarui")
     } else {
         ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-        err := vhost.RunHostsHelperElevated(ctx, helperPath, a.paths.TmpDir, a.registry.Domains())
+        err := vhost.RunHostsHelperElevated(ctx, helperPath, a.paths.TmpDir, a.collectManagedDomainsLocked())
         cancel()
 
         if err == nil {
@@ -638,4 +816,19 @@ func (a *App) findLogSource(sourceID string) (LogSource, bool) {
         }
     }
     return LogSource{}, false
+}
+
+func formatHTTPURL(domain string, httpPort int) string {
+    if httpPort > 0 && httpPort != 80 {
+        return fmt.Sprintf("http://%s:%d", domain, httpPort)
+    }
+    return fmt.Sprintf("http://%s", domain)
+}
+
+func openURL(ctx context.Context, url string) error {
+    if ctx != nil {
+        wailsRuntime.BrowserOpenURL(ctx, url)
+        return nil
+    }
+    return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }

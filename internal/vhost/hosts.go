@@ -83,6 +83,40 @@ func NormalizeDomain(raw string) (string, error) {
     return cleaned, nil
 }
 
+// HasManagedDomain memeriksa secara read-only apakah domain sudah terdaftar di file hosts Windows.
+func HasManagedDomain(hostsPath string, domain string) bool {
+    target := strings.ToLower(strings.TrimSpace(domain))
+    if target == "" || strings.TrimSpace(hostsPath) == "" {
+        return false
+    }
+
+    raw, err := os.ReadFile(filepath.Clean(hostsPath))
+    if err != nil {
+        return false
+    }
+
+    lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+    for _, line := range lines {
+        trimmed := strings.TrimSpace(line)
+        if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+            continue
+        }
+        fields := strings.Fields(trimmed)
+        if len(fields) < 2 {
+            continue
+        }
+        for _, host := range fields[1:] {
+            if strings.HasPrefix(host, "#") {
+                break
+            }
+            if strings.EqualFold(host, target) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
 // SyncHostsContent memperbarui hanya area di antara HostsBlockStart dan HostsBlockEnd
 // tanpa menyentuh entri manual pengguna di luar penanda.
 func SyncHostsContent(existing string, domains []string) (string, error) {
@@ -176,7 +210,6 @@ func SyncHostsFile(hostsPath string, domains []string) error {
         _ = os.WriteFile(backupPath, raw, 0o644)
     }
 
-    // File hosts di Windows terkadang dikunci sebentar oleh antivirus atau berstatus Read-Only.
     var writeErr error
     for attempt := 0; attempt < hostsWriteRetries; attempt++ {
         _ = os.Chmod(hostsPath, 0o644)

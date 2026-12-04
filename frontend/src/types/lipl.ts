@@ -86,6 +86,12 @@ export interface ProjectSyncResult {
   warning?: string;
 }
 
+export interface DatabaseInfo {
+  name: string;
+  tables: number;
+  sizeMb: number;
+}
+
 export interface DatabaseOverview {
   mysql: ServiceStatus;
   host: string;
@@ -94,6 +100,8 @@ export interface DatabaseOverview {
   dataDir: string;
   adminerAvailable: boolean;
   adminerPath: string;
+  adminerDomain: string;
+  adminerUrl: string;
 }
 
 export interface PHPVersion {

@@ -13,6 +13,15 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
     baseDir := t.TempDir()
     runtimeRoot := filepath.Join(baseDir, "runtime")
 
+    // Siapkan stub adminer.php untuk memverifikasi auto-vhost db.test dan launcher index.php.
+    adminerDir := filepath.Join(runtimeRoot, "bin", "adminer")
+    if err := os.MkdirAll(adminerDir, 0o755); err != nil {
+        t.Fatalf("gagal membuat folder adminer uji: %v", err)
+    }
+    if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte("<?php // stub"), 0o644); err != nil {
+        t.Fatalf("gagal membuat stub adminer.php: %v", err)
+    }
+
     app := newAppWithRuntimeRoot(runtimeRoot)
 
     dash, err := app.GetDashboardState()
@@ -24,6 +33,11 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
     }
     if dash.Ready {
         t.Fatalf("dashboard seharusnya belum Ready saat binary runtime kosong")
+    }
+
+    dbInfo, err := app.GetDatabaseInfo()
+    if err != nil || !dbInfo.AdminerAvailable || dbInfo.AdminerDomain != "db.test" {
+        t.Fatalf("GetDatabaseInfo Adminer tidak sesuai: %+v (%v)", dbInfo, err)
     }
 
     projectDir := filepath.Join(baseDir, "projects", "portal-uks")
@@ -50,7 +64,14 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
         t.Fatalf("file vhost %s seharusnya terbentuk: %v", vhostFile, err)
     }
 
-    // Uji aktivasi HTTPS mencetak sertifikat domain dan memperbarui vhost Nginx ke port 443.
+    adminerVHost := filepath.Join(runtimeRoot, "etc", "nginx", "sites-enabled", "auto.db.test.conf")
+    if _, err := os.Stat(adminerVHost); err != nil {
+        t.Fatalf("vhost Adminer %s seharusnya otomatis terbentuk: %v", adminerVHost, err)
+    }
+    if _, err := os.Stat(filepath.Join(adminerDir, "index.php")); err != nil {
+        t.Fatalf("peluncur index.php Adminer seharusnya otomatis terbentuk: %v", err)
+    }
+
     sslRes, err := app.ToggleProjectSSL(addRes.Project.ID, true)
     if err != nil {
         t.Fatalf("ToggleProjectSSL(true) gagal: %v", err)

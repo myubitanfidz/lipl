@@ -16,11 +16,13 @@ const (
     defaultPHPPoolAlias = "lipl_php_pool"
 )
 
-// NginxGeneratorConfig menentukan lokasi direktori sites-enabled, SSL, dan port aktif.
+// NginxGeneratorConfig menentukan lokasi direktori sites-enabled, SSL, Adminer, dan port aktif.
 type NginxGeneratorConfig struct {
     SitesEnabledDir string
     NginxConfDir    string
     SSLDir          string
+    AdminerDir      string
+    AdminerDomain   string
     HTTPPort        int
     HTTPSPort       int
     UpstreamName    string
@@ -49,6 +51,9 @@ func NewNginxGenerator(cfg NginxGeneratorConfig) (*NginxGenerator, error) {
     if strings.TrimSpace(cfg.UpstreamName) == "" {
         cfg.UpstreamName = defaultPHPPoolAlias
     }
+    if strings.TrimSpace(cfg.AdminerDomain) == "" {
+        cfg.AdminerDomain = DefaultAdminerDomain
+    }
 
     return &NginxGenerator{cfg: cfg}, nil
 }
@@ -58,14 +63,14 @@ func AutoConfigFilename(domain string) string {
     return autoConfigPrefix + domain + autoConfigSuffix
 }
 
-// SyncAll menyinkronkan seluruh proyek aktif menjadi file auto.<domain>.conf
-// dan menghapus file auto.*.conf lama yang proyeknya sudah dihapus.
+// SyncAll menyinkronkan seluruh proyek aktif serta vhost Adminer (db.test) bila tersedia,
+// lalu menghapus file auto.*.conf lama yang tidak lagi aktif.
 func (g *NginxGenerator) SyncAll(projects []Project) error {
     if err := os.MkdirAll(g.cfg.SitesEnabledDir, 0o755); err != nil {
         return fmt.Errorf("gagal membuat direktori sites-enabled %s: %w", g.cfg.SitesEnabledDir, err)
     }
 
-    expectedFiles := make(map[string]struct{}, len(projects))
+    expectedFiles := make(map[string]struct{}, len(projects)+1)
     for _, project := range projects {
         if !project.AutoManaged {
             continue
@@ -85,7 +90,65 @@ func (g *NginxGenerator) SyncAll(projects []Project) error {
         }
     }
 
+    // Sertakan vhost Adminer otomatis (db.test) jika adminer.php tersedia.
+    if HasAdminerBinary(g.cfg.AdminerDir) {
+        if _, err := EnsureAdminerLauncher(g.cfg.AdminerDir); err != nil {
+            return err
+        }
+        adminerConf, err := g.RenderAdminerConfig()
+        if err != nil {
+            return err
+        }
+
+        adminerFilename := AutoConfigFilename(g.cfg.AdminerDomain)
+        expectedFiles[strings.ToLower(adminerFilename)] = struct{}{}
+
+        targetPath := filepath.Join(g.cfg.SitesEnabledDir, adminerFilename)
+        if err := writeFileAtomic(targetPath, []byte(adminerConf)); err != nil {
+            return fmt.Errorf("gagal menulis vhost Adminer %s: %w", adminerFilename, err)
+        }
+    }
+
     return g.removeStaleAutoConfigs(expectedFiles)
+}
+
+// RenderAdminerConfig menyusun blok server Nginx khusus Adminer lokal (db.test).
+func (g *NginxGenerator) RenderAdminerConfig() (string, error) {
+    if err := ValidateDomain(g.cfg.AdminerDomain); err != nil {
+        return "", fmt.Errorf("domain Adminer %q tidak valid: %w", g.cfg.AdminerDomain, err)
+    }
+
+    adminerRoot := filepath.ToSlash(filepath.Clean(g.cfg.AdminerDir))
+    fastCGIParams := filepath.ToSlash(filepath.Join(g.cfg.NginxConfDir, "fastcgi_params"))
+
+    return fmt.Sprintf(`# Dihasilkan otomatis oleh lipl untuk klien database lokal Adminer.
+server {
+    listen 127.0.0.1:%d;
+    server_name %s;
+    root "%s";
+    index index.php adminer.php;
+    charset utf-8;
+    client_max_body_size 512M;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        fastcgi_pass %s;
+        fastcgi_index index.php;
+        include "%s";
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    }
+}
+`,
+        g.cfg.HTTPPort,
+        g.cfg.AdminerDomain,
+        adminerRoot,
+        g.cfg.UpstreamName,
+        fastCGIParams,
+    ), nil
 }
 
 // RenderProjectConfig menyusun isi file virtual host Nginx (HTTP atau HTTPS) untuk satu proyek.

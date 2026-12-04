@@ -16,6 +16,7 @@ import (
 
     "lipl/internal/config"
     "lipl/internal/core"
+    "lipl/internal/db"
     "lipl/internal/drivers"
     "lipl/internal/setup"
     "lipl/internal/ssl"
@@ -54,6 +55,7 @@ type App struct {
     nginx       *drivers.NginxDriver
     php         *drivers.PHPDriver
     mysql       *drivers.MySQLDriver
+    dbMgr       *db.MySQLManager
     registry    *vhost.Registry
     vhostGen    *vhost.NginxGenerator
     sslMgr      *ssl.Manager
@@ -197,6 +199,8 @@ func (a *App) initializeLocked() error {
         SitesEnabledDir: a.paths.NginxSitesEnabledDir(),
         NginxConfDir:    a.paths.NginxConfDir(),
         SSLDir:          sslDir,
+        AdminerDir:      a.adminerDirLocked(),
+        AdminerDomain:   vhost.DefaultAdminerDomain,
         HTTPPort:        a.cfg.Ports.HTTP,
         HTTPSPort:       a.cfg.Ports.HTTPS,
     })
@@ -225,6 +229,16 @@ func (a *App) rebuildDriversLocked() {
         Paths: a.paths,
         Port:  a.cfg.Ports.MySQL,
     })
+    a.dbMgr = db.NewMySQLManager(db.MySQLManagerConfig{
+        MySQLBinDir: filepath.Join(a.paths.MySQLDir(), "bin"),
+        Host:        "127.0.0.1",
+        Port:        a.cfg.Ports.MySQL,
+        User:        "root",
+    })
+}
+
+func (a *App) adminerDirLocked() string {
+    return filepath.Join(a.paths.BinDir, "adminer")
 }
 
 func (a *App) startSystemTray() {
@@ -341,7 +355,7 @@ func (a *App) GetDashboardState() (DashboardState, error) {
 }
 
 // RunFirstTimeSetup mengeksekusi inisialisasi otomatis (struktur folder, PHP junction,
-// ekstensi php.ini standar, Nginx, MySQL, dan sinkronisasi User PATH).
+// ekstensi php.ini standar, Nginx, MySQL, vhost Adminer, dan sinkronisasi User PATH).
 func (a *App) RunFirstTimeSetup() (setup.Report, error) {
     a.mu.Lock()
     defer a.mu.Unlock()
@@ -359,6 +373,7 @@ func (a *App) RunFirstTimeSetup() (setup.Report, error) {
 
     a.cfg = report.Config
     a.rebuildDriversLocked()
+    _ = a.vhostGen.SyncAll(a.registry.List())
     return report, nil
 }
 
@@ -370,6 +385,9 @@ func (a *App) StartAllServices() (ActionResult, error) {
         a.mu.Unlock()
         return ActionResult{}, err
     }
+
+    // Pastikan vhost proyek & Adminer selalu sinkron sebelum Nginx menyala.
+    _ = a.vhostGen.SyncAll(a.registry.List())
 
     ordered := []drivers.ServiceDriver{a.php, a.nginx, a.mysql}
     warnings := make([]string, 0)
@@ -451,6 +469,9 @@ func (a *App) StartService(serviceID string) error {
     if err != nil {
         a.mu.Unlock()
         return err
+    }
+    if serviceID == "nginx" && a.vhostGen != nil {
+        _ = a.vhostGen.SyncAll(a.registry.List())
     }
     err = drv.Start()
     a.mu.Unlock()

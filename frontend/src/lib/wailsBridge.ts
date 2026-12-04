@@ -1,6 +1,7 @@
 import type {
   ActionResult,
   DashboardState,
+  DatabaseInfo,
   DatabaseOverview,
   LogContent,
   LogSource,
@@ -27,11 +28,19 @@ interface WailsAppBindings {
   ToggleProjectSSL(id: string, enabled: boolean): Promise<ProjectSyncResult>;
   ListProjects(): Promise<Project[]>;
   PickFolderDialog(title: string): Promise<string>;
+  PickSQLFileDialog(title: string): Promise<string>;
+  SaveSQLFileDialog(defaultFilename: string): Promise<string>;
   AddProject(rootPath: string, customDomain: string): Promise<ProjectSyncResult>;
   RelocateProject(id: string, newRootPath: string): Promise<ProjectSyncResult>;
   RemoveProject(id: string): Promise<ProjectSyncResult>;
   SyncAllVHostsAndHosts(): Promise<ProjectSyncResult>;
   OpenProjectInBrowser(domain: string): Promise<void>;
+  OpenAdminer(): Promise<ActionResult>;
+  ListDatabases(): Promise<DatabaseInfo[]>;
+  CreateDatabase(name: string): Promise<void>;
+  DropDatabase(name: string): Promise<void>;
+  ImportDatabaseSQL(dbName: string, sqlFilePath: string): Promise<void>;
+  ExportDatabaseSQL(dbName: string, outFilePath: string): Promise<void>;
   OpenFolderInExplorer(path: string): Promise<void>;
   OpenRuntimeFolder(): Promise<void>;
   OpenTerminal(): Promise<void>;
@@ -89,11 +98,19 @@ export const liplApi: WailsAppBindings = {
   ToggleProjectSSL: (id, enabled) => getApp().ToggleProjectSSL(id, enabled),
   ListProjects: () => getApp().ListProjects(),
   PickFolderDialog: (title) => getApp().PickFolderDialog(title),
+  PickSQLFileDialog: (title) => getApp().PickSQLFileDialog(title),
+  SaveSQLFileDialog: (defaultFilename) => getApp().SaveSQLFileDialog(defaultFilename),
   AddProject: (rootPath, customDomain) => getApp().AddProject(rootPath, customDomain),
   RelocateProject: (id, newRootPath) => getApp().RelocateProject(id, newRootPath),
   RemoveProject: (id) => getApp().RemoveProject(id),
   SyncAllVHostsAndHosts: () => getApp().SyncAllVHostsAndHosts(),
   OpenProjectInBrowser: (domain) => getApp().OpenProjectInBrowser(domain),
+  OpenAdminer: () => getApp().OpenAdminer(),
+  ListDatabases: () => getApp().ListDatabases(),
+  CreateDatabase: (name) => getApp().CreateDatabase(name),
+  DropDatabase: (name) => getApp().DropDatabase(name),
+  ImportDatabaseSQL: (dbName, sqlFilePath) => getApp().ImportDatabaseSQL(dbName, sqlFilePath),
+  ExportDatabaseSQL: (dbName, outFilePath) => getApp().ExportDatabaseSQL(dbName, outFilePath),
   OpenFolderInExplorer: (path) => getApp().OpenFolderInExplorer(path),
   OpenRuntimeFolder: () => getApp().OpenRuntimeFolder(),
   OpenTerminal: () => getApp().OpenTerminal(),

@@ -11,7 +11,7 @@ func TestValidateDomainRejectsUnsafeInput(t *testing.T) {
     validCases := []string{
         "uks-digital.test",
         "api.proyek1.test",
-        "db.local",
+        "db.test",
     }
     for _, domain := range validCases {
         if err := ValidateDomain(domain); err != nil {
@@ -68,7 +68,7 @@ func TestSyncHostsContentPreservesManualEntries(t *testing.T) {
     }
 }
 
-func TestSyncHostsFileHandlesReadOnlyAndBackup(t *testing.T) {
+func TestSyncHostsFileHandlesReadOnlyAndHasManagedDomain(t *testing.T) {
     hostsPath := filepath.Join(t.TempDir(), "hosts")
     if err := os.WriteFile(hostsPath, []byte("127.0.0.1 localhost\r\n"), 0o644); err != nil {
         t.Fatalf("gagal membuat file hosts uji: %v", err)
@@ -80,16 +80,16 @@ func TestSyncHostsFileHandlesReadOnlyAndBackup(t *testing.T) {
         _ = os.Chmod(hostsPath, 0o644)
     })
 
-    if err := SyncHostsFile(hostsPath, []string{"toko.test"}); err != nil {
+    if HasManagedDomain(hostsPath, "db.test") {
+        t.Fatalf("db.test seharusnya belum terdeteksi sebelum sinkronisasi")
+    }
+
+    if err := SyncHostsFile(hostsPath, []string{"toko.test", "db.test"}); err != nil {
         t.Fatalf("SyncHostsFile gagal pada file read-only: %v", err)
     }
 
-    updated, err := os.ReadFile(hostsPath)
-    if err != nil {
-        t.Fatalf("gagal membaca hasil file hosts: %v", err)
-    }
-    if !strings.Contains(string(updated), "127.0.0.1   toko.test") {
-        t.Fatalf("domain toko.test belum tertulis:\n%s", string(updated))
+    if !HasManagedDomain(hostsPath, "db.test") || !HasManagedDomain(hostsPath, "toko.test") {
+        t.Fatalf("HasManagedDomain gagal mendeteksi domain yang baru ditulis")
     }
     if !fileExists(hostsPath + ".lipl.bak") {
         t.Fatalf("file cadangan .lipl.bak seharusnya terbentuk")
@@ -164,14 +164,21 @@ func TestRegistryAddDetectLaravelAndRelocate(t *testing.T) {
     }
 }
 
-func TestNginxGeneratorSyncHTTPAndHTTPS(t *testing.T) {
+func TestNginxGeneratorSyncHTTPHTTPSAndAdminer(t *testing.T) {
     baseDir := t.TempDir()
     sitesDir := filepath.Join(baseDir, "etc", "nginx", "sites-enabled")
     confDir := filepath.Join(baseDir, "etc", "nginx")
     sslDir := filepath.Join(baseDir, "etc", "ssl")
+    adminerDir := filepath.Join(baseDir, "bin", "adminer")
 
-    if err := os.MkdirAll(sitesDir, 0o755); err != nil {
-        t.Fatalf("gagal membuat sites-enabled uji: %v", err)
+    for _, dir := range []string{sitesDir, adminerDir} {
+        if err := os.MkdirAll(dir, 0o755); err != nil {
+            t.Fatalf("gagal membuat folder uji: %v", err)
+        }
+    }
+
+    if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte("<?php // stub"), 0o644); err != nil {
+        t.Fatalf("gagal membuat stub adminer.php: %v", err)
     }
 
     customFile := filepath.Join(sitesDir, "custom-manual.conf")
@@ -187,6 +194,7 @@ func TestNginxGeneratorSyncHTTPAndHTTPS(t *testing.T) {
         SitesEnabledDir: sitesDir,
         NginxConfDir:    confDir,
         SSLDir:          sslDir,
+        AdminerDir:      adminerDir,
         HTTPPort:        80,
         HTTPSPort:       443,
     })
@@ -229,6 +237,18 @@ func TestNginxGeneratorSyncHTTPAndHTTPS(t *testing.T) {
         if !strings.Contains(content, expected) {
             t.Fatalf("vhost HTTPS tidak memuat %q:\n%s", expected, content)
         }
+    }
+
+    adminerVHost := filepath.Join(sitesDir, "auto.db.test.conf")
+    adminerRaw, err := os.ReadFile(adminerVHost)
+    if err != nil {
+        t.Fatalf("vhost auto.db.test.conf seharusnya terbentuk otomatis: %v", err)
+    }
+    if !strings.Contains(string(adminerRaw), "server_name db.test;") {
+        t.Fatalf("vhost Adminer tidak memuat server_name db.test:\n%s", string(adminerRaw))
+    }
+    if !fileExists(filepath.Join(adminerDir, "index.php")) {
+        t.Fatalf("peluncur index.php Adminer seharusnya otomatis dibuat")
     }
 
     if fileExists(staleFile) {
