@@ -93,6 +93,48 @@ func TestInspectPortDetectsActiveListener(t *testing.T) {
     }
 }
 
+func TestInspectPortsBatchDetectsMultipleListeners(t *testing.T) {
+    l1, err := net.Listen("tcp4", "127.0.0.1:0")
+    if err != nil {
+        t.Fatalf("gagal membuka listener 1: %v", err)
+    }
+    defer func() { _ = l1.Close() }()
+
+    l2, err := net.Listen("tcp4", "127.0.0.1:0")
+    if err != nil {
+        t.Fatalf("gagal membuka listener 2: %v", err)
+    }
+    defer func() { _ = l2.Close() }()
+
+    // Cari satu port bebas dengan bind lalu close segera.
+    lFree, err := net.Listen("tcp4", "127.0.0.1:0")
+    if err != nil {
+        t.Fatalf("gagal membuka listener sementara: %v", err)
+    }
+    freePort := lFree.Addr().(*net.TCPAddr).Port
+    _ = lFree.Close()
+
+    p1 := l1.Addr().(*net.TCPAddr).Port
+    p2 := l2.Addr().(*net.TCPAddr).Port
+
+    statuses, err := InspectPorts([]int{p1, freePort, p2})
+    if err != nil {
+        t.Fatalf("InspectPorts gagal: %v", err)
+    }
+    if len(statuses) != 3 {
+        t.Fatalf("jumlah status port tidak cocok: dapat %d, harap 3", len(statuses))
+    }
+
+    for _, idx := range []int{0, 2} {
+        if !statuses[idx].InUse || statuses[idx].PID != os.Getpid() || statuses[idx].ProcessName == "" {
+            t.Fatalf("port aktif indeks %d tidak sesuai: %+v", idx, statuses[idx])
+        }
+    }
+    if statuses[1].InUse {
+        t.Fatalf("port bebas seharusnya InUse=false: %+v", statuses[1])
+    }
+}
+
 func TestProcessManagerStartStopAndOrphanCleanup(t *testing.T) {
     tmpDir := t.TempDir()
     pidFile := filepath.Join(tmpDir, "pids.json")

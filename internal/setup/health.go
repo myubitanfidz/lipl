@@ -9,6 +9,7 @@ import (
     "os"
     "path/filepath"
     "strings"
+    "sync"
     "time"
 
     "lipl/internal/config"
@@ -55,66 +56,85 @@ type HealthReport struct {
 // Adminer, Root CA SSL, User PATH, ukuran disk, serta potensi bentrok port.
 func RunHealthCheck(in HealthCheckInput) HealthReport {
     paths := drivers.NewRuntimePaths(in.RuntimeRoot)
-    items := make([]HealthCheckItem, 0, 10)
+    items := make([]HealthCheckItem, 10)
 
-    // 1. Pemeriksaan binary inti (Nginx, PHP NTS, MySQL)
-    items = append(items, checkDriverBinary("nginx_bin", "Binary Nginx", in.Nginx, in.SkipBinaryExec))
-    items = append(items, checkDriverBinary("php_bin", "Binary PHP FastCGI (NTS)", in.PHP, in.SkipBinaryExec))
-    items = append(items, checkDriverBinary("mysql_bin", "Binary MySQL Server", in.MySQL, in.SkipBinaryExec))
+    var binSizeMB, totalSizeMB float64
+    var wg sync.WaitGroup
+
+    // Jalankan pemeriksaan independen (subprocess, registry, port, dan WalkDir) secara paralel.
+    wg.Add(8)
+    go func() {
+        defer wg.Done()
+        items[0] = checkDriverBinary("nginx_bin", "Binary Nginx", in.Nginx, in.SkipBinaryExec)
+    }()
+    go func() {
+        defer wg.Done()
+        items[1] = checkDriverBinary("php_bin", "Binary PHP FastCGI (NTS)", in.PHP, in.SkipBinaryExec)
+    }()
+    go func() {
+        defer wg.Done()
+        items[2] = checkDriverBinary("mysql_bin", "Binary MySQL Server", in.MySQL, in.SkipBinaryExec)
+    }()
+    go func() {
+        defer wg.Done()
+        items[4] = checkNginxSyntax(paths, in.Nginx, in.SkipBinaryExec)
+    }()
+    go func() {
+        defer wg.Done()
+        items[7] = checkSSLRootCA(in.SSLMgr)
+    }()
+    go func() {
+        defer wg.Done()
+        items[8] = checkUserPath(paths, in.Config, in.SkipRegistry)
+    }()
+    go func() {
+        defer wg.Done()
+        items[9] = checkCorePorts(in)
+    }()
+    go func() {
+        defer wg.Done()
+        binSizeMB, totalSizeMB = calculateRuntimeSizesMB(paths.Root, paths.BinDir, paths.PHPCurrentDir())
+    }()
 
     // 2. Directory Junction PHP & ketersediaan php.ini
-    items = append(items, checkPHPJunctionAndIni(paths))
-
-    // 3. Validasi sintaks konfigurasi Nginx (nginx -t)
-    items = append(items, checkNginxSyntax(paths, in.Nginx, in.SkipBinaryExec))
+    items[3] = checkPHPJunctionAndIni(paths)
 
     // 4. Helper elevasi UAC (lipl-hosts.exe)
     if in.HelperPath != "" {
-        items = append(items, HealthCheckItem{
+        items[5] = HealthCheckItem{
             Key:     "hosts_helper",
             Title:   "Helper UAC (lipl-hosts.exe)",
             Status:  "ok",
             Message: fmt.Sprintf("Tersedia di %s", in.HelperPath),
-        })
+        }
     } else {
-        items = append(items, HealthCheckItem{
+        items[5] = HealthCheckItem{
             Key:     "hosts_helper",
             Title:   "Helper UAC (lipl-hosts.exe)",
             Status:  "warning",
             Message: "lipl-hosts.exe tidak ditemukan; sinkronisasi file hosts dan trust Root CA tidak dapat dijalankan",
-        })
+        }
     }
 
     // 5. Ketersediaan Adminer
     adminerDir := filepath.Join(paths.BinDir, "adminer")
     if vhost.HasAdminerBinary(adminerDir) {
-        items = append(items, HealthCheckItem{
+        items[6] = HealthCheckItem{
             Key:     "adminer",
             Title:   "Adminer Web Client",
             Status:  "ok",
             Message: "adminer.php siap diakses melalui http://db.test",
-        })
+        }
     } else {
-        items = append(items, HealthCheckItem{
+        items[6] = HealthCheckItem{
             Key:     "adminer",
             Title:   "Adminer Web Client",
             Status:  "warning",
             Message: fmt.Sprintf("adminer.php belum terpasang di %s", adminerDir),
-        })
+        }
     }
 
-    // 6. Status Root CA SSL lokal
-    items = append(items, checkSSLRootCA(in.SSLMgr))
-
-    // 7. Sinkronisasi User PATH Windows
-    items = append(items, checkUserPath(paths, in.Config, in.SkipRegistry))
-
-    // 8. Port TCP Inti (membedakan proses milik lipl dengan aplikasi eksternal)
-    items = append(items, checkCorePorts(in))
-
-    // 9. Hitung ukuran disk runtime/bin dan total runtime/
-    binSizeMB := calculateDirSizeMB(paths.BinDir, paths.PHPCurrentDir())
-    totalSizeMB := calculateDirSizeMB(paths.Root, paths.PHPCurrentDir())
+    wg.Wait()
 
     overall := "ok"
     for _, item := range items {
@@ -407,8 +427,12 @@ func checkCorePorts(in HealthCheckInput) HealthCheckItem {
     }
 }
 
-func calculateDirSizeMB(rootDir string, skipJunctionPath string) float64 {
+func calculateRuntimeSizesMB(rootDir string, binDir string, skipJunctionPath string) (float64, float64) {
     skipKey := strings.ToLower(filepath.Clean(skipJunctionPath))
+    binKey := strings.ToLower(filepath.Clean(binDir))
+    binPrefix := binKey + string(filepath.Separator)
+
+    var binBytes int64
     var totalBytes int64
 
     _ = filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
@@ -421,11 +445,24 @@ func calculateDirSizeMB(rootDir string, skipJunctionPath string) float64 {
             }
             return nil
         }
-        if info, infoErr := d.Info(); infoErr == nil {
-            totalBytes += info.Size()
+        info, infoErr := d.Info()
+        if infoErr != nil {
+            return nil
+        }
+
+        size := info.Size()
+        totalBytes += size
+
+        cleanLower := strings.ToLower(filepath.Clean(path))
+        if cleanLower == binKey || strings.HasPrefix(cleanLower, binPrefix) {
+            binBytes += size
         }
         return nil
     })
 
+    return roundMB(binBytes), roundMB(totalBytes)
+}
+
+func roundMB(totalBytes int64) float64 {
     return math.Round((float64(totalBytes)/bytesPerMB)*100) / 100
 }

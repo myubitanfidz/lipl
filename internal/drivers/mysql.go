@@ -202,11 +202,12 @@ func (d *MySQLDriver) Start() error {
 func (d *MySQLDriver) Stop() error {
     if d.pm.Status(mysqlProcessID).Running && fileExists(d.cfg.Paths.MySQLAdminBinary()) {
         ctx, cancel := context.WithTimeout(context.Background(), mysqlGracefulWait)
-        _, _ = runHiddenCommand(
+        _, err := runHiddenCommand(
             ctx,
             d.cfg.Paths.MySQLDir(),
             d.cfg.Paths.MySQLAdminBinary(),
             "--protocol=tcp",
+            "--ssl-mode=DISABLED",
             "-h", "127.0.0.1",
             "-P", strconv.Itoa(d.cfg.Port),
             "-u", "root",
@@ -214,7 +215,12 @@ func (d *MySQLDriver) Stop() error {
         )
         cancel()
 
-        _ = waitForPortState(d.cfg.Port, false, mysqlGracefulWait, nil)
+        if err == nil {
+            deadline := time.Now().Add(mysqlGracefulWait)
+            for d.pm.Status(mysqlProcessID).Running && time.Now().Before(deadline) {
+                time.Sleep(10 * time.Millisecond)
+            }
+        }
     }
 
     return d.pm.Stop(mysqlProcessID, d.cfg.StopTimeout)
@@ -260,7 +266,10 @@ default-storage-engine=INNODB
 innodb_buffer_pool_size=%s
 max_connections=%d
 max_allowed_packet=64M
-skip-name-resolve
+performance_schema=OFF
+skip-log-bin
+mysqlx=0
+innodb_redo_log_capacity=32M
 `,
         d.cfg.Port,
         toForwardSlash(d.cfg.Paths.MySQLDir()),

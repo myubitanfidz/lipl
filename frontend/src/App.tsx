@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { formatError, liplApi, subscribeWailsEvent } from "./lib/wailsBridge";
 import type { DashboardState, NavPage } from "./types/lipl";
@@ -19,6 +19,10 @@ interface TrayNoticeEvent {
   message?: string;
 }
 
+interface WindowVisibilityEvent {
+  visible?: boolean;
+}
+
 export default function App() {
   const [page, setPage] = useState<NavPage>("home");
   const [dashboard, setDashboard] = useState<DashboardState | null>(null);
@@ -26,6 +30,14 @@ export default function App() {
   const [droppedSQLPath, setDroppedSQLPath] = useState<string | null>(null);
   const [droppedZipPath, setDroppedZipPath] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [windowVisible, setWindowVisible] = useState(true);
+  const [docHidden, setDocHidden] = useState(() =>
+    typeof document !== "undefined" ? document.hidden : false
+  );
+  const dashboardInFlightRef = useRef(false);
+  const lastDashboardJsonRef = useRef("");
+
+  const isWindowActive = windowVisible && !docHidden;
 
   const notify = useCallback((tone: "ok" | "warn" | "err", message: string) => {
     setToast({ tone, message });
@@ -37,22 +49,55 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const refreshDashboard = useCallback(async () => {
-    try {
-      const state = await liplApi.GetDashboardState();
-      setDashboard(state);
-    } catch (err) {
-      notify("err", formatError(err));
-    }
-  }, [notify]);
+  useEffect(() => {
+    const onVisChange = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisChange);
+    const unsub = subscribeWailsEvent<WindowVisibilityEvent>("lipl:window-visibility", (payload) => {
+      if (typeof payload?.visible === "boolean") {
+        setWindowVisible(payload.visible);
+      }
+    });
+    return () => {
+      document.removeEventListener("visibilitychange", onVisChange);
+      unsub();
+    };
+  }, []);
+
+  const refreshDashboard = useCallback(
+    async (skipIfBusy = false) => {
+      if (skipIfBusy && dashboardInFlightRef.current) {
+        return;
+      }
+      dashboardInFlightRef.current = true;
+      try {
+        const state = await liplApi.GetDashboardState();
+        const serialized = JSON.stringify(state);
+        if (serialized !== lastDashboardJsonRef.current) {
+          lastDashboardJsonRef.current = serialized;
+          setDashboard(state);
+        }
+      } catch (err) {
+        notify("err", formatError(err));
+      } finally {
+        dashboardInFlightRef.current = false;
+      }
+    },
+    [notify]
+  );
 
   useEffect(() => {
+    if (!isWindowActive) {
+      return;
+    }
     void refreshDashboard();
     const timer = window.setInterval(() => {
-      void refreshDashboard();
+      if (document.hidden || !isWindowActive) {
+        return;
+      }
+      void refreshDashboard(true);
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [refreshDashboard]);
+  }, [isWindowActive, refreshDashboard]);
 
   // Arahkan file .zip ke Modul & Versi, .sql ke Database, dan folder ke Proyek.
   useEffect(() => {
@@ -135,7 +180,7 @@ export default function App() {
           {page === "home" && (
             <HomeView
               dashboard={dashboard}
-              onRefresh={refreshDashboard}
+              onRefresh={() => refreshDashboard()}
               onNotify={notify}
             />
           )}
@@ -143,15 +188,16 @@ export default function App() {
             <ProjectsView
               droppedPaths={droppedPaths}
               onConsumeDrop={consumeDrop}
-              onRefreshDashboard={refreshDashboard}
+              onRefreshDashboard={() => refreshDashboard()}
               onNotify={notify}
+              windowVisible={isWindowActive}
             />
           )}
           {page === "database" && (
             <DatabaseView
               droppedSQLPath={droppedSQLPath}
               onConsumeSQLDrop={consumeSQLDrop}
-              onRefreshDashboard={refreshDashboard}
+              onRefreshDashboard={() => refreshDashboard()}
               onNotify={notify}
             />
           )}
@@ -159,15 +205,15 @@ export default function App() {
             <ModulesView
               droppedZipPath={droppedZipPath}
               onConsumeZipDrop={consumeZipDrop}
-              onRefreshDashboard={refreshDashboard}
+              onRefreshDashboard={() => refreshDashboard()}
               onNotify={notify}
             />
           )}
-          {page === "logs" && <LogsPortsView onNotify={notify} />}
+          {page === "logs" && <LogsPortsView onNotify={notify} windowVisible={isWindowActive} />}
           {page === "settings" && (
             <SettingsView
               runtimeRoot={dashboard?.runtimeRoot ?? ""}
-              onRefreshDashboard={refreshDashboard}
+              onRefreshDashboard={() => refreshDashboard()}
               onNotify={notify}
             />
           )}

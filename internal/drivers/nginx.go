@@ -347,10 +347,13 @@ http {
     include       "%s/mime.types";
     default_type  application/octet-stream;
 
-    access_log  "%s/nginx-access.log";
+    access_log  "%s/nginx-access.log" combined buffer=32k flush=2s;
     sendfile        on;
     keepalive_timeout  65;
     client_max_body_size 128M;
+    gzip            on;
+    gzip_min_length 1024;
+    gzip_types      text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
 
     client_body_temp_path "%s/client_body";
     proxy_temp_path       "%s/proxy";

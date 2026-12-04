@@ -186,3 +186,70 @@ func TestPHPIniParseAndToggleExtensions(t *testing.T) {
         t.Fatalf("contoh Unix msql.so seharusnya diabaikan di Windows")
     }
 }
+
+func TestEnsurePHPDevDefaultsTunesDefaultsAndPreservesCustomAndOpcacheBlock(t *testing.T) {
+    iniPath := filepath.Join(t.TempDir(), "php.ini")
+    initial := strings.Join([]string{
+        "[PHP]",
+        "post_max_size = 8M",
+        ";extension_dir = \"./\"",
+        ";extension_dir = \"ext\"",
+        "upload_max_filesize = 2M",
+        ";opcache.revalidate_freq=2",
+        "; >>> LIPL_OPCACHE_TUNING",
+        "opcache.enable=1",
+        "opcache.revalidate_freq=2",
+        "; <<< LIPL_OPCACHE_TUNING",
+    }, "\r\n") + "\r\n"
+
+    if err := os.WriteFile(iniPath, []byte(initial), 0o644); err != nil {
+        t.Fatalf("gagal menulis php.ini uji: %v", err)
+    }
+
+    changed, err := EnsurePHPDevDefaults(iniPath)
+    if err != nil {
+        t.Fatalf("EnsurePHPDevDefaults gagal: %v", err)
+    }
+    if !changed {
+        t.Fatalf("EnsurePHPDevDefaults seharusnya melaporkan perubahan pada pemanggilan pertama")
+    }
+
+    updatedRaw, err := os.ReadFile(iniPath)
+    if err != nil {
+        t.Fatalf("gagal membaca ulang php.ini: %v", err)
+    }
+    updated := string(updatedRaw)
+
+    for _, want := range []string{
+        `extension_dir = "ext"`,
+        "upload_max_filesize = 64M",
+        "post_max_size = 64M",
+        "opcache.revalidate_freq = 0",
+        "; >>> LIPL_OPCACHE_TUNING",
+        "opcache.enable=1",
+        "; <<< LIPL_OPCACHE_TUNING",
+    } {
+        if !strings.Contains(updated, want) {
+            t.Fatalf("php.ini tidak memuat %q:\n%s", want, updated)
+        }
+    }
+
+    changedAgain, err := EnsurePHPDevDefaults(iniPath)
+    if err != nil || changedAgain {
+        t.Fatalf("pemanggilan kedua seharusnya idempoten: changed=%v err=%v", changedAgain, err)
+    }
+
+    // Pastikan nilai kustom pengguna tidak ditimpa.
+    custom := strings.Replace(updated, "upload_max_filesize = 64M", "upload_max_filesize = 256M", 1)
+    if err := os.WriteFile(iniPath, []byte(custom), 0o644); err != nil {
+        t.Fatalf("gagal menulis php.ini kustom: %v", err)
+    }
+    changedCustom, err := EnsurePHPDevDefaults(iniPath)
+    if err != nil || changedCustom {
+        t.Fatalf("nilai kustom pengguna seharusnya dipertahankan tanpa perubahan: changed=%v err=%v", changedCustom, err)
+    }
+    afterCustom, _ := os.ReadFile(iniPath)
+    if !strings.Contains(string(afterCustom), "upload_max_filesize = 256M") {
+        t.Fatalf("nilai kustom upload_max_filesize hilang:\n%s", string(afterCustom))
+    }
+}

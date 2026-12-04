@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatError, liplApi } from "../lib/wailsBridge";
 import type { Project, SSLStatus, ShareStatus, TunnelInfo } from "../types/lipl";
 
@@ -7,6 +7,7 @@ interface ProjectsViewProps {
   onConsumeDrop: () => void;
   onRefreshDashboard: () => Promise<void>;
   onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
+  windowVisible?: boolean;
 }
 
 export function ProjectsView({
@@ -14,6 +15,7 @@ export function ProjectsView({
   onConsumeDrop,
   onRefreshDashboard,
   onNotify,
+  windowVisible = true,
 }: ProjectsViewProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [sslStatus, setSSLStatus] = useState<SSLStatus | null>(null);
@@ -21,6 +23,8 @@ export function ProjectsView({
   const [customDomain, setCustomDomain] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const shareInFlightRef = useRef(false);
+  const wasHiddenRef = useRef(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -39,14 +43,39 @@ export function ProjectsView({
 
   useEffect(() => {
     void loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!windowVisible) {
+      wasHiddenRef.current = true;
+      return;
+    }
+
+    const pollShare = async () => {
+      if (shareInFlightRef.current || document.hidden || !windowVisible) {
+        return;
+      }
+      shareInFlightRef.current = true;
+      try {
+        const next = await liplApi.GetShareStatus();
+        setShareStatus(next);
+      } catch {
+        // Abaikan error polling latar belakang sementara.
+      } finally {
+        shareInFlightRef.current = false;
+      }
+    };
+
+    if (wasHiddenRef.current) {
+      wasHiddenRef.current = false;
+      void pollShare();
+    }
+
     const timer = window.setInterval(() => {
-      liplApi
-        .GetShareStatus()
-        .then(setShareStatus)
-        .catch(() => {});
+      void pollShare();
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [loadData]);
+  }, [windowVisible]);
 
   const tunnelByProject = useMemo(() => {
     const map = new Map<string, TunnelInfo>();

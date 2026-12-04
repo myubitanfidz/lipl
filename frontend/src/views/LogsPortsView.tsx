@@ -1,26 +1,42 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatError, liplApi } from "../lib/wailsBridge";
 import type { LogSource, PortStatus } from "../types/lipl";
 
 interface LogsPortsViewProps {
   onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
+  windowVisible?: boolean;
 }
 
-export function LogsPortsView({ onNotify }: LogsPortsViewProps) {
+export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewProps) {
   const [sources, setSources] = useState<LogSource[]>([]);
   const [activeSource, setActiveSource] = useState("nginx-error");
   const [lines, setLines] = useState<string[]>([]);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [ports, setPorts] = useState<PortStatus[]>([]);
   const [busyPort, setBusyPort] = useState<number | null>(null);
+  const logInFlightRef = useRef(false);
 
   const loadLog = useCallback(
-    async (sourceId: string) => {
+    async (sourceId: string, skipIfBusy = false) => {
+      if (skipIfBusy && logInFlightRef.current) {
+        return;
+      }
+      logInFlightRef.current = true;
       try {
         const res = await liplApi.ReadLog(sourceId, 200);
-        setLines(res.lines);
+        setLines((prev) => {
+          if (
+            prev.length === res.lines.length &&
+            prev.every((line, idx) => line === res.lines[idx])
+          ) {
+            return prev;
+          }
+          return res.lines;
+        });
       } catch (err) {
         onNotify("err", formatError(err));
+      } finally {
+        logInFlightRef.current = false;
       }
     },
     [onNotify]
@@ -49,15 +65,26 @@ export function LogsPortsView({ onNotify }: LogsPortsViewProps) {
   }, [loadPorts, onNotify]);
 
   useEffect(() => {
+    if (!windowVisible) {
+      return;
+    }
     void loadLog(activeSource);
     if (!autoRefresh) {
       return;
     }
     const timer = window.setInterval(() => {
-      void loadLog(activeSource);
+      if (document.hidden || !windowVisible) {
+        return;
+      }
+      void loadLog(activeSource, true);
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [activeSource, autoRefresh, loadLog]);
+  }, [activeSource, autoRefresh, loadLog, windowVisible]);
+
+  const logText = useMemo(
+    () => (lines.length > 0 ? lines.join("\n") : "Belum ada catatan log pada sumber ini."),
+    [lines]
+  );
 
   const handleClearLog = async () => {
     try {
@@ -126,9 +153,7 @@ export function LogsPortsView({ onNotify }: LogsPortsViewProps) {
           </div>
         </div>
 
-        <div className="log-box">
-          {lines.length > 0 ? lines.join("\n") : "Belum ada catatan log pada sumber ini."}
-        </div>
+        <div className="log-box">{logText}</div>
       </div>
 
       <div className="card">

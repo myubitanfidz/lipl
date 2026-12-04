@@ -35,6 +35,8 @@ func TestRunHealthCheckReportsInstalledRuntimeAndDiskSize(t *testing.T) {
     _ = os.WriteFile(filepath.Join(phpDir, "php.ini-development"), []byte("[PHP]\r\n"), 0o644)
     _ = os.WriteFile(paths.MySQLBinary(), make([]byte, 1024*50), 0o644)
     _ = os.WriteFile(filepath.Join(paths.BinDir, "adminer", "adminer.php"), []byte("<?php"), 0o644)
+    _ = os.MkdirAll(paths.LogsDir, 0o755)
+    _ = os.WriteFile(filepath.Join(paths.LogsDir, "sample.log"), make([]byte, 1024*128), 0o644)
 
     setupRep, err := Run(Options{
         RuntimeRoot:      runtimeRoot,
@@ -73,7 +75,7 @@ func TestRunHealthCheckReportsInstalledRuntimeAndDiskSize(t *testing.T) {
     if len(report.Items) < 8 {
         t.Fatalf("jumlah item kesehatan terlalu sedikit: %d", len(report.Items))
     }
-    if report.BinSizeMB <= 0 || report.TotalSizeMB < report.BinSizeMB {
+    if report.BinSizeMB <= 0 || report.TotalSizeMB <= report.BinSizeMB {
         t.Fatalf("perhitungan ukuran disk tidak valid: bin=%.2f total=%.2f", report.BinSizeMB, report.TotalSizeMB)
     }
     if report.OverallStatus == "error" {

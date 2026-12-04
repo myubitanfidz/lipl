@@ -3,12 +3,9 @@
 package core
 
 import (
-    "bytes"
     "context"
-    "encoding/csv"
     "errors"
     "fmt"
-    "io"
     "os"
     "os/exec"
     "path/filepath"
@@ -17,6 +14,9 @@ import (
     "sync"
     "syscall"
     "time"
+    "unsafe"
+
+    "golang.org/x/sys/windows"
 )
 
 const (
@@ -290,35 +290,46 @@ func LookupProcessName(pid int) (string, bool, error) {
         return "", false, nil
     }
 
-    ctx, cancel := context.WithTimeout(context.Background(), systemCommandTimeout)
-    defer cancel()
-
-    filter := fmt.Sprintf("PID eq %d", pid)
-    cmd := newHiddenCommand(ctx, "tasklist", "/FI", filter, "/FO", "CSV", "/NH")
-    output, err := cmd.Output()
+    procs, err := snapshotProcessNames()
     if err != nil {
-        return "", false, fmt.Errorf("gagal menjalankan tasklist untuk PID %d: %w", pid, err)
+        return "", false, err
     }
 
-    targetPID := strconv.Itoa(pid)
-    reader := csv.NewReader(bytes.NewReader(output))
-    reader.FieldsPerRecord = -1
+    name, ok := procs[pid]
+    return name, ok, nil
+}
+
+func snapshotProcessNames() (map[int]string, error) {
+    snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+    if err != nil {
+        return nil, fmt.Errorf("gagal mengambil snapshot proses Windows: %w", err)
+    }
+    defer func() {
+        _ = windows.CloseHandle(snap)
+    }()
+
+    var entry windows.ProcessEntry32
+    entry.Size = uint32(unsafe.Sizeof(entry))
+
+    procs := make(map[int]string, 128)
+    if err := windows.Process32First(snap, &entry); err != nil {
+        if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+            return procs, nil
+        }
+        return nil, fmt.Errorf("gagal membaca proses pertama dari snapshot: %w", err)
+    }
 
     for {
-        record, readErr := reader.Read()
-        if errors.Is(readErr, io.EOF) {
-            break
-        }
-        if readErr != nil || len(record) < 2 {
-            continue
-        }
-
-        if strings.TrimSpace(record[1]) == targetPID {
-            return strings.TrimSpace(record[0]), true, nil
+        procs[int(entry.ProcessID)] = windows.UTF16ToString(entry.ExeFile[:])
+        if err := windows.Process32Next(snap, &entry); err != nil {
+            if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+                break
+            }
+            return nil, fmt.Errorf("gagal membaca proses berikutnya dari snapshot: %w", err)
         }
     }
 
-    return "", false, nil
+    return procs, nil
 }
 
 // KillProcessTree menghentikan proses beserta seluruh child process di Windows.

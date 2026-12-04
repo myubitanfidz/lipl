@@ -33,6 +33,7 @@ const (
     minValidBinaryBytes        = 1024 * 1024 // Pastikan hasil unduhan bukan halaman error HTML kecil
     maxScannerLineBytes        = 256 * 1024
     maxTailLines               = 8
+    binaryMissCacheTTL         = 30 * time.Second
 )
 
 var tryCloudflareURLPattern = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
@@ -77,12 +78,15 @@ type activeTunnel struct {
 // Manager mengelola banyak sesi Cloudflare Quick Tunnel (maksimal satu per proyek)
 // secara aman terhadap konkurensi dan bebas proses yatim.
 type Manager struct {
-    binDir       string
-    logsDir      string
-    startTimeout time.Duration
-    mu           sync.Mutex
-    tunnels      map[string]*activeTunnel
-    buildCmd     func(binary string, opts StartOptions) *exec.Cmd
+    binDir          string
+    logsDir         string
+    startTimeout    time.Duration
+    mu              sync.Mutex
+    tunnels         map[string]*activeTunnel
+    buildCmd        func(binary string, opts StartOptions) *exec.Cmd
+    binCacheMu      sync.Mutex
+    cachedBinPath   string
+    cachedMissUntil time.Time
 }
 
 // NewManager membuat pengelola tunnel yang mencari cloudflared di runtime/bin atau PATH.
@@ -131,20 +135,49 @@ func (m *Manager) ManagedBinaryPath() string {
 }
 
 // FindBinary mencari cloudflared.exe di direktori portabel runtime/bin lalu jatuh ke PATH sistem.
+// Hasil pencarian di-cache agar polling status berkala tidak memindai seluruh direktori PATH berulang kali.
 func (m *Manager) FindBinary() string {
+    m.binCacheMu.Lock()
+    cached := m.cachedBinPath
+    missUntil := m.cachedMissUntil
+    m.binCacheMu.Unlock()
+
+    if cached != "" && fileExists(cached) {
+        return cached
+    }
+
     candidates := []string{
         m.ManagedBinaryPath(),
         filepath.Join(m.binDir, "cloudflared.exe"),
     }
     for _, candidate := range candidates {
         if fileExists(candidate) {
+            m.setCachedBinary(candidate)
             return candidate
         }
     }
+
+    if cached == "" && time.Now().Before(missUntil) {
+        return ""
+    }
+
     if found, err := exec.LookPath("cloudflared.exe"); err == nil {
+        m.setCachedBinary(found)
         return found
     }
+
+    m.binCacheMu.Lock()
+    m.cachedBinPath = ""
+    m.cachedMissUntil = time.Now().Add(binaryMissCacheTTL)
+    m.binCacheMu.Unlock()
     return ""
+}
+
+func (m *Manager) setCachedBinary(path string) {
+    m.binCacheMu.Lock()
+    m.cachedBinPath = path
+    m.cachedMissUntil = time.Time{}
+    m.binCacheMu.Unlock()
 }
 
 // Status mengembalikan ketersediaan binary cloudflared dan seluruh sesi tunnel yang sedang aktif.
@@ -231,6 +264,7 @@ func (m *Manager) DownloadBinary(ctx context.Context) (string, error) {
         return "", fmt.Errorf("gagal menyimpan cloudflared.exe ke %s: %w", dstPath, err)
     }
 
+    m.setCachedBinary(dstPath)
     return dstPath, nil
 }
 

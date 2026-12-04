@@ -107,6 +107,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
     a.mu.Unlock()
 
     if shouldHide {
+        wailsRuntime.EventsEmit(ctx, "lipl:window-visibility", map[string]bool{"visible": false})
         wailsRuntime.WindowHide(ctx)
         return true
     }
@@ -141,6 +142,7 @@ func (a *App) ShowWindow() {
     }
     wailsRuntime.WindowUnminimise(ctx)
     wailsRuntime.WindowShow(ctx)
+    wailsRuntime.EventsEmit(ctx, "lipl:window-visibility", map[string]bool{"visible": true})
 }
 
 // QuitApp mengakhiri aplikasi sepenuhnya (melewati MinimizeToTray) dan memicu shutdown layanan.

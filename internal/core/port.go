@@ -3,17 +3,40 @@
 package core
 
 import (
-    "context"
     "fmt"
     "net"
     "strconv"
     "strings"
+    "unsafe"
+
+    "golang.org/x/sys/windows"
 )
 
 const (
-    minValidPort = 1
-    maxValidPort = 65535
+    minValidPort             = 1
+    maxValidPort             = 65535
+    afInet                   = 2
+    tcpTableOwnerPIDListener = 3
 )
+
+var (
+    iphlpapiDLL           = windows.NewLazySystemDLL("iphlpapi.dll")
+    procGetExtendedTcpTbl = iphlpapiDLL.NewProc("GetExtendedTcpTable")
+)
+
+type mibTCPRowOwnerPID struct {
+    State      uint32
+    LocalAddr  uint32
+    LocalPort  uint32
+    RemoteAddr uint32
+    RemotePort uint32
+    OwningPID  uint32
+}
+
+type tcpListener struct {
+    pid       int
+    localAddr string
+}
 
 // PortStatus menjelaskan apakah sebuah port TCP sedang dipakai serta identitas proses pemiliknya.
 type PortStatus struct {
@@ -25,60 +48,88 @@ type PortStatus struct {
 }
 
 // InspectPort memeriksa apakah port TCP tersedia di antarmuka lokal Windows.
-// Jika port terpakai, fungsi melacak PID dan nama aplikasi pemilik port lewat netstat dan tasklist.
+// Jika port terpakai, fungsi melacak PID dan nama aplikasi pemilik port lewat API Win32.
 func InspectPort(port int) (PortStatus, error) {
-    if port < minValidPort || port > maxValidPort {
-        return PortStatus{}, fmt.Errorf("nomor port di luar rentang valid (%d-%d): %d", minValidPort, maxValidPort, port)
-    }
-
-    if canBindLocalTCP(port) {
-        return PortStatus{
-            Port:  port,
-            InUse: false,
-        }, nil
-    }
-
-    pid, localAddr, err := findListeningPID(port)
+    statuses, err := InspectPorts([]int{port})
     if err != nil {
-        return PortStatus{
-            Port:        port,
-            InUse:       true,
-            ProcessName: "Tidak dapat melacak proses",
-        }, err
+        if len(statuses) > 0 {
+            return statuses[0], err
+        }
+        return PortStatus{}, err
     }
-
-    status := PortStatus{
-        Port:      port,
-        InUse:     true,
-        PID:       pid,
-        LocalAddr: localAddr,
-    }
-
-    if pid == 0 {
-        status.ProcessName = "Reservasi sistem atau Hyper-V/WSL"
-        return status, nil
-    }
-
-    procName, exists, lookupErr := LookupProcessName(pid)
-    if lookupErr == nil && exists {
-        status.ProcessName = procName
-    } else {
-        status.ProcessName = "Proses tidak dikenali"
-    }
-
-    return status, nil
+    return statuses[0], nil
 }
 
-// InspectPorts memeriksa beberapa port sekaligus secara berurutan (misalnya 80, 443, 3306).
+// InspectPorts memeriksa beberapa port sekaligus menggunakan satu snapshot tabel TCP
+// dan satu snapshot proses Win32 untuk meminimalkan overhead panggilan OS.
 func InspectPorts(ports []int) ([]PortStatus, error) {
-    results := make([]PortStatus, 0, len(ports))
     for _, port := range ports {
-        status, err := InspectPort(port)
-        if err != nil {
-            return results, err
+        if port < minValidPort || port > maxValidPort {
+            return nil, fmt.Errorf("nomor port di luar rentang valid (%d-%d): %d", minValidPort, maxValidPort, port)
         }
-        results = append(results, status)
     }
+
+    results := make([]PortStatus, len(ports))
+    inUseIndices := make([]int, 0, len(ports))
+    for i, port := range ports {
+        if canBindLocalTCP(port) {
+            results[i] = PortStatus{
+                Port:  port,
+                InUse: false,
+            }
+            continue
+        }
+        results[i] = PortStatus{
+            Port:  port,
+            InUse: true,
+        }
+        inUseIndices = append(inUseIndices, i)
+    }
+
+    if len(inUseIndices) == 0 {
+        return results, nil
+    }
+
+    listeners, err := snapshotListeningTCP()
+    if err != nil {
+        for _, idx := range inUseIndices {
+            results[idx].ProcessName = "Tidak dapat melacak proses"
+        }
+        return results, err
+    }
+
+    needProcSnapshot := false
+    for _, idx := range inUseIndices {
+        if listener, ok := listeners[ports[idx]]; ok {
+            results[idx].PID = listener.pid
+            results[idx].LocalAddr = listener.localAddr
+            if listener.pid > 0 {
+                needProcSnapshot = true
+            }
+        }
+    }
+
+    var procNames map[int]string
+    var procErr error
+    if needProcSnapshot {
+        procNames, procErr = snapshotProcessNames()
+    }
+
+    for _, idx := range inUseIndices {
+        pid := results[idx].PID
+        if pid == 0 {
+            results[idx].ProcessName = "Reservasi sistem atau Hyper-V/WSL"
+            continue
+        }
+        if procErr == nil {
+            if procName, exists := procNames[pid]; exists {
+                results[idx].ProcessName = procName
+                continue
+            }
+        }
+        results[idx].ProcessName = "Proses tidak dikenali"
+    }
+
     return results, nil
 }
 
@@ -114,45 +165,80 @@ func canBindLocalTCP(port int) bool {
     return true
 }
 
-func findListeningPID(port int) (int, string, error) {
-    ctx, cancel := context.WithTimeout(context.Background(), systemCommandTimeout)
-    defer cancel()
-
-    cmd := newHiddenCommand(ctx, "netstat", "-ano", "-p", "tcp")
-    output, err := cmd.Output()
-    if err != nil {
-        return 0, "", fmt.Errorf("gagal menjalankan netstat untuk port %d: %w", port, err)
+func snapshotListeningTCP() (map[int]tcpListener, error) {
+    var size uint32
+    r1, _, _ := procGetExtendedTcpTbl.Call(
+        0,
+        uintptr(unsafe.Pointer(&size)),
+        0,
+        afInet,
+        tcpTableOwnerPIDListener,
+        0,
+    )
+    if r1 != 0 && r1 != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
+        return nil, fmt.Errorf("gagal mengukur tabel TCP listening: %w", windows.Errno(r1))
     }
 
-    targetPort := strconv.Itoa(port)
-    lines := strings.Split(string(output), "\n")
-    for _, line := range lines {
-        fields := strings.Fields(line)
-        if len(fields) < 5 {
-            continue
+    var buf []byte
+    for attempt := 0; attempt < 5; attempt++ {
+        if size < 4 {
+            size = 4
         }
-
-        proto := fields[0]
-        localAddr := fields[1]
-        state := fields[3]
-        pidText := fields[4]
-
-        if !strings.EqualFold(proto, "TCP") || !strings.EqualFold(state, "LISTENING") {
-            continue
+        buf = make([]byte, size)
+        r1, _, _ = procGetExtendedTcpTbl.Call(
+            uintptr(unsafe.Pointer(&buf[0])),
+            uintptr(unsafe.Pointer(&size)),
+            0,
+            afInet,
+            tcpTableOwnerPIDListener,
+            0,
+        )
+        if r1 == 0 {
+            break
         }
-
-        _, parsedPort, splitErr := net.SplitHostPort(localAddr)
-        if splitErr != nil || parsedPort != targetPort {
-            continue
+        if r1 != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
+            return nil, fmt.Errorf("gagal membaca tabel TCP listening: %w", windows.Errno(r1))
         }
-
-        pid, convErr := strconv.Atoi(pidText)
-        if convErr != nil {
-            continue
-        }
-
-        return pid, localAddr, nil
+    }
+    if r1 != 0 {
+        return nil, fmt.Errorf("gagal membaca tabel TCP listening setelah resize: %w", windows.Errno(r1))
     }
 
-    return 0, "", nil
+    listeners := make(map[int]tcpListener)
+    if len(buf) < 4 {
+        return listeners, nil
+    }
+
+    count := *(*uint32)(unsafe.Pointer(&buf[0]))
+    rowSize := int(unsafe.Sizeof(mibTCPRowOwnerPID{}))
+    if count == 0 || 4+int(count)*rowSize > len(buf) {
+        return listeners, nil
+    }
+
+    rows := unsafe.Slice((*mibTCPRowOwnerPID)(unsafe.Pointer(&buf[4])), count)
+    for _, row := range rows {
+        port := int((row.LocalPort&0xff)<<8 | (row.LocalPort>>8)&0xff)
+        ip := net.IPv4(
+            byte(row.LocalAddr),
+            byte(row.LocalAddr>>8),
+            byte(row.LocalAddr>>16),
+            byte(row.LocalAddr>>24),
+        ).String()
+        addr := ip + ":" + strconv.Itoa(port)
+
+        if existing, exists := listeners[port]; exists {
+            existingLocal := strings.HasPrefix(existing.localAddr, "127.0.0.1:") || strings.HasPrefix(existing.localAddr, "0.0.0.0:")
+            newLocal := ip == "127.0.0.1" || ip == "0.0.0.0"
+            if existingLocal || !newLocal {
+                continue
+            }
+        }
+
+        listeners[port] = tcpListener{
+            pid:       int(row.OwningPID),
+            localAddr: addr,
+        }
+    }
+
+    return listeners, nil
 }

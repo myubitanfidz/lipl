@@ -21,6 +21,7 @@ type PHPExtension struct {
 
 var (
     iniExtensionPattern       = regexp.MustCompile(`(?i)^(\s*)(;?)(\s*)(zend_)?extension\s*=\s*"?([a-zA-Z0-9_.-]+)"?(\s*(?:;.*)?)$`)
+    iniDirectivePattern       = regexp.MustCompile(`(?i)^(\s*)(;?)(\s*)([a-zA-Z0-9_.]+)\s*=\s*([^;\r\n]*?)(\s*(?:;.*)?)$`)
     activeExtDirPattern       = regexp.MustCompile(`(?i)^\s*extension_dir\s*=\s*\S+`)
     commentedWinExtDirPattern = regexp.MustCompile(`(?i)^(\s*);(\s*extension_dir\s*=\s*"?ext"?\s*)$`)
     validExtNamePattern       = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
@@ -115,29 +116,108 @@ func EnsureExtensionDir(iniPath string) (bool, error) {
     }
 
     lines, sep := splitLinesPreserveEnding(string(raw))
-    for _, line := range lines {
-        if activeExtDirPattern.MatchString(line) {
-            return false, nil
-        }
-    }
-
-    updated := false
-    for i, line := range lines {
-        if match := commentedWinExtDirPattern.FindStringSubmatch(line); match != nil {
-            lines[i] = match[1] + strings.TrimLeft(match[2], " \t")
-            updated = true
-            break
-        }
-    }
-
-    if !updated {
-        lines = append(lines, `extension_dir = "ext"`)
+    lines, changed := ensureExtensionDirLines(lines)
+    if !changed {
+        return false, nil
     }
 
     if err := writeTextAtomic(iniPath, strings.Join(lines, sep)); err != nil {
         return false, fmt.Errorf("gagal menyimpan extension_dir pada php.ini: %w", err)
     }
     return true, nil
+}
+
+// EnsurePHPDevDefaults mengaktifkan extension_dir = "ext" serta menyelaraskan batas
+// unggahan dan revalidate_freq OPcache hanya bila masih memakai nilai bawaan PHP.
+func EnsurePHPDevDefaults(iniPath string) (bool, error) {
+    raw, err := os.ReadFile(iniPath)
+    if err != nil {
+        return false, fmt.Errorf("gagal membaca php.ini %s: %w", iniPath, err)
+    }
+
+    lines, sep := splitLinesPreserveEnding(string(raw))
+    lines, changed := ensureExtensionDirLines(lines)
+
+    defaults := []struct {
+        key          string
+        stockDefault string
+        targetValue  string
+    }{
+        {key: "upload_max_filesize", stockDefault: "2M", targetValue: "64M"},
+        {key: "post_max_size", stockDefault: "8M", targetValue: "64M"},
+        {key: "opcache.revalidate_freq", stockDefault: "2", targetValue: "0"},
+    }
+
+    for _, item := range defaults {
+        var dirChanged bool
+        lines, dirChanged = ensureINIDefaultDirective(lines, item.key, item.stockDefault, item.targetValue)
+        if dirChanged {
+            changed = true
+        }
+    }
+
+    if !changed {
+        return false, nil
+    }
+
+    if err := writeTextAtomic(iniPath, strings.Join(lines, sep)); err != nil {
+        return false, fmt.Errorf("gagal menyimpan tuning dev pada php.ini: %w", err)
+    }
+    return true, nil
+}
+
+func ensureExtensionDirLines(lines []string) ([]string, bool) {
+    for _, line := range lines {
+        if activeExtDirPattern.MatchString(line) {
+            return lines, false
+        }
+    }
+
+    for i, line := range lines {
+        if match := commentedWinExtDirPattern.FindStringSubmatch(line); match != nil {
+            lines[i] = match[1] + strings.TrimLeft(match[2], " \t")
+            return lines, true
+        }
+    }
+
+    return append(lines, `extension_dir = "ext"`), true
+}
+
+func ensureINIDefaultDirective(lines []string, key, stockDefault, targetValue string) ([]string, bool) {
+    lastActiveIdx := -1
+    var lastActiveMatch []string
+    firstCommentedIdx := -1
+    var firstCommentedMatch []string
+
+    for i, line := range lines {
+        match := iniDirectivePattern.FindStringSubmatch(line)
+        if match == nil || !strings.EqualFold(match[4], key) {
+            continue
+        }
+        if match[2] == "" {
+            lastActiveIdx = i
+            lastActiveMatch = match
+        } else if firstCommentedIdx == -1 {
+            firstCommentedIdx = i
+            firstCommentedMatch = match
+        }
+    }
+
+    if lastActiveIdx >= 0 {
+        currentVal := strings.TrimSpace(lastActiveMatch[5])
+        if !strings.EqualFold(currentVal, stockDefault) {
+            return lines, false
+        }
+        lines[lastActiveIdx] = fmt.Sprintf("%s%s = %s%s", lastActiveMatch[1], key, targetValue, lastActiveMatch[6])
+        return lines, true
+    }
+
+    if firstCommentedIdx >= 0 {
+        lines[firstCommentedIdx] = fmt.Sprintf("%s%s = %s%s", firstCommentedMatch[1], key, targetValue, firstCommentedMatch[6])
+        return lines, true
+    }
+
+    return append(lines, fmt.Sprintf("%s = %s", key, targetValue)), true
 }
 
 // SetPHPExtension menyalakan atau mematikan satu ekstensi pada php.ini tanpa merusak

@@ -62,6 +62,9 @@ func TestNginxDriverInitGeneratesConfigAndSupportFiles(t *testing.T) {
         "server 127.0.0.1:9001",
         "server 127.0.0.1:9002",
         "sites-enabled/*.conf",
+        "combined buffer=32k flush=2s;",
+        "gzip            on;",
+        "text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml",
     } {
         if !strings.Contains(conf, expected) {
             t.Fatalf("nginx.conf tidak memuat %q:\n%s", expected, conf)
@@ -114,10 +117,17 @@ func TestMySQLDriverConfigAndDataDirDetection(t *testing.T) {
         "port=3307",
         "bind-address=127.0.0.1",
         "innodb_buffer_pool_size=64M",
+        "performance_schema=OFF",
+        "skip-log-bin",
+        "mysqlx=0",
+        "innodb_redo_log_capacity=32M",
     } {
         if !strings.Contains(ini, expected) {
             t.Fatalf("my.ini tidak memuat %q:\n%s", expected, ini)
         }
+    }
+    if strings.Contains(ini, "skip-name-resolve") {
+        t.Fatalf("my.ini tidak boleh memuat skip-name-resolve:\n%s", ini)
     }
 
     initialized, err := isMySQLDataInitialized(paths.MySQLDataDir())
@@ -214,5 +224,96 @@ func TestPHPDriverPoolLifecycleAndSupervisorRestart(t *testing.T) {
     }
     if driver.Status().Running {
         t.Fatalf("seluruh worker PHP seharusnya sudah berhenti setelah Stop()")
+    }
+}
+
+func TestPHPDriverHealDeadWorkersPortConflictBackoff(t *testing.T) {
+    runtimeRoot := filepath.Join(t.TempDir(), "runtime")
+    paths := NewRuntimePaths(runtimeRoot)
+
+    pm, err := core.NewProcessManager(filepath.Join(paths.TmpDir, "pids.json"))
+    if err != nil {
+        t.Fatalf("gagal membuat ProcessManager: %v", err)
+    }
+
+    driver := NewPHPDriver(pm, PHPConfig{
+        Paths:       paths,
+        BasePort:    19301,
+        WorkerCount: 1,
+    })
+
+    inspectCalls := 0
+    portBusy := true
+    driver.inspectPort = func(port int) (core.PortStatus, error) {
+        inspectCalls++
+        if portBusy {
+            return core.PortStatus{Port: port, InUse: true, PID: 9999, ProcessName: "busy.exe"}, nil
+        }
+        return core.PortStatus{Port: port, InUse: false}, nil
+    }
+    driver.buildWorkerSpec = func(index int, port int) core.ProcessSpec {
+        return core.ProcessSpec{
+            ID:         workerProcessID(index),
+            BinaryPath: "ping.exe",
+            Args:       []string{"-n", "5", "127.0.0.1"},
+        }
+    }
+    t.Cleanup(func() {
+        _ = driver.Stop()
+    })
+
+    states := make(map[int]*workerHealState, 1)
+    t0 := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+
+    // Panggilan ke-1 bentrok -> set backoff 1s.
+    driver.healDeadWorkers(states, t0)
+    if inspectCalls != 1 {
+        t.Fatalf("inspectCalls seharusnya 1, dapat %d", inspectCalls)
+    }
+
+    // Masih di dalam jendela 1s -> dilewati tanpa memanggil inspectPort.
+    driver.healDeadWorkers(states, t0.Add(500*time.Millisecond))
+    if inspectCalls != 1 {
+        t.Fatalf("inspectPort seharusnya dilewati dalam jendela backoff 1s, dapat %d", inspectCalls)
+    }
+
+    // Lewat 1s -> inspectPort dipanggil (ke-2), set backoff 2s.
+    driver.healDeadWorkers(states, t0.Add(1*time.Second))
+    if inspectCalls != 2 {
+        t.Fatalf("inspectCalls seharusnya 2 setelah 1s, dapat %d", inspectCalls)
+    }
+
+    // Di 2s total (baru 1s dari t0+1s, jendela 2s belum habis) -> dilewati.
+    driver.healDeadWorkers(states, t0.Add(2*time.Second))
+    if inspectCalls != 2 {
+        t.Fatalf("inspectPort seharusnya dilewati dalam jendela backoff 2s, dapat %d", inspectCalls)
+    }
+
+    // Di t0+3s -> dipanggil (ke-3), set backoff 5s.
+    driver.healDeadWorkers(states, t0.Add(3*time.Second))
+    if inspectCalls != 3 {
+        t.Fatalf("inspectCalls seharusnya 3 pada t0+3s, dapat %d", inspectCalls)
+    }
+
+    // Di t0+7s (baru 4s dari t0+3s) -> dilewati; di t0+8s -> dipanggil (ke-4), set backoff 10s.
+    driver.healDeadWorkers(states, t0.Add(7*time.Second))
+    if inspectCalls != 3 {
+        t.Fatalf("inspectPort seharusnya dilewati sebelum 5s penuh, dapat %d", inspectCalls)
+    }
+    driver.healDeadWorkers(states, t0.Add(8*time.Second))
+    if inspectCalls != 4 {
+        t.Fatalf("inspectCalls seharusnya 4 pada t0+8s, dapat %d", inspectCalls)
+    }
+
+    // Di t0+18s -> port bebas, worker menyala lalu backoff di-reset saat Running=true.
+    portBusy = false
+    driver.healDeadWorkers(states, t0.Add(18*time.Second))
+    if inspectCalls != 5 || !pm.Status("php-cgi-1").Running {
+        t.Fatalf("worker seharusnya pulih saat port bebas (calls=%d, running=%v)", inspectCalls, pm.Status("php-cgi-1").Running)
+    }
+
+    driver.healDeadWorkers(states, t0.Add(19*time.Second))
+    if states[0].conflictCount != 0 || !states[0].nextRetryAt.IsZero() {
+        t.Fatalf("state backoff seharusnya ter-reset setelah worker aktif: %+v", states[0])
     }
 }

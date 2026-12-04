@@ -112,3 +112,61 @@ func TestManagerStartCaptureURLAndStopWithMockProcess(t *testing.T) {
         t.Fatalf("semua tunnel seharusnya berhenti setelah StopAll: %+v", after)
     }
 }
+
+func TestManagerFindBinaryCachesAndInvalidatesOnRemove(t *testing.T) {
+    tmp := t.TempDir()
+    binDir := filepath.Join(tmp, "bin")
+    logsDir := filepath.Join(tmp, "logs")
+    stubBin := filepath.Join(binDir, "cloudflared", "cloudflared.exe")
+    if err := os.MkdirAll(filepath.Dir(stubBin), 0o755); err != nil {
+        t.Fatalf("gagal membuat folder stub: %v", err)
+    }
+    if err := os.WriteFile(stubBin, []byte("MZ-stub"), 0o644); err != nil {
+        t.Fatalf("gagal menulis stub: %v", err)
+    }
+
+    mgr := NewManager(binDir, logsDir)
+    got := mgr.FindBinary()
+    if got != stubBin {
+        t.Fatalf("FindBinary() = %q, harap %q", got, stubBin)
+    }
+    if mgr.cachedBinPath != stubBin {
+        t.Fatalf("cache binary seharusnya terisi %q, dapat %q", stubBin, mgr.cachedBinPath)
+    }
+
+    // Hapus file dan pastikan cache tidak lagi mengembalikan path yang sudah hilang.
+    if err := os.Remove(stubBin); err != nil {
+        t.Fatalf("gagal menghapus stub: %v", err)
+    }
+    t.Setenv("PATH", tmp)
+    gotAfterRemove := mgr.FindBinary()
+    if gotAfterRemove != "" {
+        t.Fatalf("FindBinary() setelah file dihapus seharusnya kosong, dapat %q", gotAfterRemove)
+    }
+    if mgr.cachedMissUntil.IsZero() {
+        t.Fatalf("cachedMissUntil seharusnya terisi saat binary tidak ditemukan")
+    }
+}
+
+func BenchmarkManagerFindBinaryCached(b *testing.B) {
+    tmp := b.TempDir()
+    binDir := filepath.Join(tmp, "bin")
+    stubBin := filepath.Join(binDir, "cloudflared", "cloudflared.exe")
+    if err := os.MkdirAll(filepath.Dir(stubBin), 0o755); err != nil {
+        b.Fatal(err)
+    }
+    if err := os.WriteFile(stubBin, []byte("MZ-stub"), 0o644); err != nil {
+        b.Fatal(err)
+    }
+
+    mgr := NewManager(binDir, filepath.Join(tmp, "logs"))
+    _ = mgr.FindBinary()
+
+    b.ReportAllocs()
+    b.ResetTimer()
+    for i := 0; i < b.N; i++ {
+        if mgr.FindBinary() == "" {
+            b.Fatal("expected cached binary path")
+        }
+    }
+}

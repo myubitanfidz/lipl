@@ -11,6 +11,7 @@ import (
     "time"
 
     "lipl/internal/core"
+    "lipl/internal/sys"
 )
 
 const (
@@ -21,6 +22,19 @@ const (
     defaultPHPStopTimeout  = 5 * time.Second
     maxConsecutiveRestarts = 5
 )
+
+var portConflictBackoff = []time.Duration{
+    1 * time.Second,
+    2 * time.Second,
+    5 * time.Second,
+    10 * time.Second,
+}
+
+type workerHealState struct {
+    restartCount  int
+    conflictCount int
+    nextRetryAt   time.Time
+}
 
 // PHPConfig mengatur lokasi versi PHP aktif, port awal pool FastCGI, dan jumlah worker.
 type PHPConfig struct {
@@ -43,6 +57,7 @@ type PHPDriver struct {
     stopCh          chan struct{}
     wg              sync.WaitGroup
     buildWorkerSpec func(index int, port int) core.ProcessSpec
+    inspectPort     func(port int) (core.PortStatus, error)
 }
 
 // NewPHPDriver membuat driver pool PHP-CGI dengan 4 worker bawaan pada port 9001-9004.
@@ -65,6 +80,7 @@ func NewPHPDriver(pm *core.ProcessManager, cfg PHPConfig) *PHPDriver {
         cfg: cfg,
     }
     driver.buildWorkerSpec = driver.defaultWorkerSpec
+    driver.inspectPort = core.InspectPort
     return driver
 }
 
@@ -103,8 +119,8 @@ func (d *PHPDriver) ValidateBinary() error {
     return nil
 }
 
-// InitIfNeeded menyiapkan folder log dan menyalin php.ini-development menjadi php.ini
-// apabila file php.ini belum ada.
+// InitIfNeeded menyiapkan folder log, menyalin php.ini-development bila belum ada,
+// serta memastikan extension_dir dan default dev PHP aktif.
 func (d *PHPDriver) InitIfNeeded() error {
     if err := ensureDirs(d.cfg.Paths.LogsDir); err != nil {
         return err
@@ -113,8 +129,15 @@ func (d *PHPDriver) InitIfNeeded() error {
     phpDir := d.activePHPDir()
     iniPath := filepath.Join(phpDir, "php.ini")
     devIniPath := filepath.Join(phpDir, "php.ini-development")
-    _, err := copyFileIfMissing(devIniPath, iniPath)
-    return err
+    if _, err := copyFileIfMissing(devIniPath, iniPath); err != nil {
+        return err
+    }
+    if fileExists(iniPath) {
+        if _, err := sys.EnsurePHPDevDefaults(iniPath); err != nil {
+            return err
+        }
+    }
+    return nil
 }
 
 // Start menyalakan seluruh worker php-cgi.exe pada port berurutan dan mengaktifkan supervisor.
@@ -227,46 +250,72 @@ func (d *PHPDriver) superviseWorkers(stopCh <-chan struct{}) {
     ticker := time.NewTicker(d.cfg.CheckInterval)
     defer ticker.Stop()
 
-    restartCounts := make(map[int]int, d.cfg.WorkerCount)
+    states := make(map[int]*workerHealState, d.cfg.WorkerCount)
 
     for {
         select {
         case <-stopCh:
             return
         case <-ticker.C:
-            d.healDeadWorkers(restartCounts)
+            d.healDeadWorkers(states, time.Now())
         }
     }
 }
 
-func (d *PHPDriver) healDeadWorkers(restartCounts map[int]int) {
+func (d *PHPDriver) healDeadWorkers(states map[int]*workerHealState, now time.Time) {
     ports := d.WorkerPorts()
+    inspect := d.inspectPort
+    if inspect == nil {
+        inspect = core.InspectPort
+    }
+
     for idx, port := range ports {
+        st := states[idx]
+        if st == nil {
+            st = &workerHealState{}
+            states[idx] = st
+        }
+
         id := workerProcessID(idx)
         if d.pm.Status(id).Running {
-            restartCounts[idx] = 0
+            st.restartCount = 0
+            st.conflictCount = 0
+            st.nextRetryAt = time.Time{}
             continue
         }
 
         // Cegah loop restart tanpa henti jika binary rusak atau konfigurasi php.ini keliru.
-        if restartCounts[idx] >= maxConsecutiveRestarts {
+        if st.restartCount >= maxConsecutiveRestarts {
             d.setLastError(fmt.Sprintf("worker %s berhenti berulang kali (maks %d percobaan)", id, maxConsecutiveRestarts))
             continue
         }
 
-        portStatus, err := core.InspectPort(port)
-        if err != nil || portStatus.InUse {
+        if !st.nextRetryAt.IsZero() && now.Before(st.nextRetryAt) {
             continue
         }
 
+        portStatus, err := inspect(port)
+        if err != nil || portStatus.InUse {
+            step := st.conflictCount
+            if step >= len(portConflictBackoff) {
+                step = len(portConflictBackoff) - 1
+            }
+            st.nextRetryAt = now.Add(portConflictBackoff[step])
+            st.conflictCount++
+            continue
+        }
+
+        st.conflictCount = 0
+        st.nextRetryAt = time.Time{}
+
         spec := d.buildWorkerSpec(idx, port)
         if _, err := d.pm.Start(spec); err != nil {
-            restartCounts[idx]++
+            st.restartCount++
             d.setLastError(fmt.Sprintf("gagal menghidupkan ulang %s: %v", id, err))
             continue
         }
 
-        restartCounts[idx]++
+        st.restartCount++
     }
 }
 
