@@ -10,6 +10,22 @@ export function ClearLog(arg1) {
   return window['go']['main']['App']['ClearLog'](arg1);
 }
 
+export function CreateDatabase(arg1) {
+  return window['go']['main']['App']['CreateDatabase'](arg1);
+}
+
+export function DownloadCloudflared() {
+  return window['go']['main']['App']['DownloadCloudflared']();
+}
+
+export function DropDatabase(arg1) {
+  return window['go']['main']['App']['DropDatabase'](arg1);
+}
+
+export function ExportDatabaseSQL(arg1, arg2) {
+  return window['go']['main']['App']['ExportDatabaseSQL'](arg1, arg2);
+}
+
 export function FreeConflictingPort(arg1) {
   return window['go']['main']['App']['FreeConflictingPort'](arg1);
 }
@@ -30,12 +46,48 @@ export function GetModulesState() {
   return window['go']['main']['App']['GetModulesState']();
 }
 
+export function GetSSLStatus() {
+  return window['go']['main']['App']['GetSSLStatus']();
+}
+
+export function GetSettings() {
+  return window['go']['main']['App']['GetSettings']();
+}
+
+export function GetShareStatus() {
+  return window['go']['main']['App']['GetShareStatus']();
+}
+
+export function ImportDatabaseSQL(arg1, arg2) {
+  return window['go']['main']['App']['ImportDatabaseSQL'](arg1, arg2);
+}
+
+export function InspectBinaryZip(arg1) {
+  return window['go']['main']['App']['InspectBinaryZip'](arg1);
+}
+
 export function InspectCorePorts() {
   return window['go']['main']['App']['InspectCorePorts']();
 }
 
+export function InstallBinaryZip(arg1, arg2) {
+  return window['go']['main']['App']['InstallBinaryZip'](arg1, arg2);
+}
+
+export function ListDatabases() {
+  return window['go']['main']['App']['ListDatabases']();
+}
+
 export function ListProjects() {
   return window['go']['main']['App']['ListProjects']();
+}
+
+export function OpenAdminer() {
+  return window['go']['main']['App']['OpenAdminer']();
+}
+
+export function OpenExternalURL(arg1) {
+  return window['go']['main']['App']['OpenExternalURL'](arg1);
 }
 
 export function OpenFolderInExplorer(arg1) {
@@ -58,6 +110,14 @@ export function PickFolderDialog(arg1) {
   return window['go']['main']['App']['PickFolderDialog'](arg1);
 }
 
+export function PickSQLFileDialog(arg1) {
+  return window['go']['main']['App']['PickSQLFileDialog'](arg1);
+}
+
+export function PickZipFileDialog(arg1) {
+  return window['go']['main']['App']['PickZipFileDialog'](arg1);
+}
+
 export function QuitApp() {
   return window['go']['main']['App']['QuitApp']();
 }
@@ -78,8 +138,20 @@ export function RemoveProject(arg1) {
   return window['go']['main']['App']['RemoveProject'](arg1);
 }
 
+export function ResetDefaultSettings() {
+  return window['go']['main']['App']['ResetDefaultSettings']();
+}
+
 export function RunFirstTimeSetup() {
   return window['go']['main']['App']['RunFirstTimeSetup']();
+}
+
+export function RunHealthCheck() {
+  return window['go']['main']['App']['RunHealthCheck']();
+}
+
+export function SaveSQLFileDialog(arg1) {
+  return window['go']['main']['App']['SaveSQLFileDialog'](arg1);
 }
 
 export function SetMinimizeToTray(arg1) {
@@ -94,12 +166,24 @@ export function StartAllServices() {
   return window['go']['main']['App']['StartAllServices']();
 }
 
+export function StartProjectShare(arg1) {
+  return window['go']['main']['App']['StartProjectShare'](arg1);
+}
+
 export function StartService(arg1) {
   return window['go']['main']['App']['StartService'](arg1);
 }
 
 export function StopAllServices() {
   return window['go']['main']['App']['StopAllServices']();
+}
+
+export function StopAllShares() {
+  return window['go']['main']['App']['StopAllShares']();
+}
+
+export function StopProjectShare(arg1) {
+  return window['go']['main']['App']['StopProjectShare'](arg1);
 }
 
 export function StopService(arg1) {
@@ -116,4 +200,16 @@ export function SyncAllVHostsAndHosts() {
 
 export function TogglePHPExtension(arg1, arg2) {
   return window['go']['main']['App']['TogglePHPExtension'](arg1, arg2);
+}
+
+export function ToggleProjectSSL(arg1, arg2) {
+  return window['go']['main']['App']['ToggleProjectSSL'](arg1, arg2);
+}
+
+export function TrustLocalRootCA() {
+  return window['go']['main']['App']['TrustLocalRootCA']();
+}
+
+export function UpdateSettings(arg1) {
+  return window['go']['main']['App']['UpdateSettings'](arg1);
 }
