@@ -9,12 +9,17 @@ import (
 )
 
 const (
-    CurrentSchemaVersion = "0.1.0"
+    CurrentSchemaVersion = "1.0.0"
     DefaultHTTPPort      = 80
     DefaultHTTPSPort     = 443
     DefaultMySQLPort     = 3306
     DefaultPHPCGIBase    = 9001
     DefaultPHPWorkers    = 4
+
+    MinValidPort  = 1
+    MaxValidPort  = 65535
+    MinPHPWorkers = 1
+    MaxPHPWorkers = 16
 )
 
 // PortsConfig menyimpan daftar port TCP yang dipakai layanan inti lipl.
@@ -54,6 +59,58 @@ func DefaultAppConfig() AppConfig {
         SyncUserPath:   true,
         MinimizeToTray: true,
     }
+}
+
+// Validate memastikan rentang port, jumlah worker PHP, dan keunikan seluruh port valid.
+func Validate(cfg AppConfig) error {
+    if err := validatePortRange("HTTP", cfg.Ports.HTTP); err != nil {
+        return err
+    }
+    if err := validatePortRange("HTTPS", cfg.Ports.HTTPS); err != nil {
+        return err
+    }
+    if err := validatePortRange("MySQL", cfg.Ports.MySQL); err != nil {
+        return err
+    }
+    if err := validatePortRange("PHP-CGI awal", cfg.Ports.PHPCGIBase); err != nil {
+        return err
+    }
+
+    if cfg.PHPPoolWorkers < MinPHPWorkers || cfg.PHPPoolWorkers > MaxPHPWorkers {
+        return fmt.Errorf("jumlah worker PHP harus di antara %d sampai %d", MinPHPWorkers, MaxPHPWorkers)
+    }
+
+    lastPHPPort := cfg.Ports.PHPCGIBase + cfg.PHPPoolWorkers - 1
+    if lastPHPPort > MaxValidPort {
+        return fmt.Errorf("rentang port PHP-CGI (%d-%d) melebihi batas port %d", cfg.Ports.PHPCGIBase, lastPHPPort, MaxValidPort)
+    }
+
+    used := make(map[int]string, 3+cfg.PHPPoolWorkers)
+    register := func(port int, owner string) error {
+        if existing, clash := used[port]; clash {
+            return fmt.Errorf("port %d bentrok antara %s dan %s", port, existing, owner)
+        }
+        used[port] = owner
+        return nil
+    }
+
+    if err := register(cfg.Ports.HTTP, "HTTP"); err != nil {
+        return err
+    }
+    if err := register(cfg.Ports.HTTPS, "HTTPS"); err != nil {
+        return err
+    }
+    if err := register(cfg.Ports.MySQL, "MySQL"); err != nil {
+        return err
+    }
+    for i := 0; i < cfg.PHPPoolWorkers; i++ {
+        port := cfg.Ports.PHPCGIBase + i
+        if err := register(port, fmt.Sprintf("PHP worker #%d", i+1)); err != nil {
+            return err
+        }
+    }
+
+    return nil
 }
 
 // Load membaca app.json dari filePath atau mengembalikan nilai bawaan jika file belum ada.
@@ -106,6 +163,13 @@ func Save(filePath string, cfg AppConfig) error {
     if err := os.Rename(tmpPath, filePath); err != nil {
         _ = os.Remove(tmpPath)
         return fmt.Errorf("gagal mengganti file konfigurasi secara atomik: %w", err)
+    }
+    return nil
+}
+
+func validatePortRange(label string, port int) error {
+    if port < MinValidPort || port > MaxValidPort {
+        return fmt.Errorf("port %s (%d) harus berada di rentang %d-%d", label, port, MinValidPort, MaxValidPort)
     }
     return nil
 }

@@ -59,7 +59,6 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
         t.Fatalf("hasil AddProject tidak sesuai: %+v", addRes.Project)
     }
 
-    // Share proyek saat Nginx berhenti harus ditolak dengan pesan yang jelas.
     if _, err := app.StartProjectShare(addRes.Project.ID); err == nil {
         t.Fatalf("StartProjectShare seharusnya gagal saat Nginx belum berjalan")
     }
@@ -130,6 +129,78 @@ func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {
     }
     if _, err := os.Stat(vhostFile); !os.IsNotExist(err) {
         t.Fatalf("file vhost seharusnya terhapus setelah RemoveProject")
+    }
+}
+
+func TestAppUpdateSettingsRewritesConfigsAndValidatesPorts(t *testing.T) {
+    baseDir := t.TempDir()
+    runtimeRoot := filepath.Join(baseDir, "runtime")
+
+    // Siapkan stub binary Nginx, MySQL, dan Adminer agar WriteConfig ikut teruji.
+    for _, dir := range []string{
+        filepath.Join(runtimeRoot, "bin", "nginx"),
+        filepath.Join(runtimeRoot, "bin", "mysql", "bin"),
+        filepath.Join(runtimeRoot, "bin", "adminer"),
+    } {
+        if err := os.MkdirAll(dir, 0o755); err != nil {
+            t.Fatalf("gagal membuat folder stub: %v", err)
+        }
+    }
+    _ = os.WriteFile(filepath.Join(runtimeRoot, "bin", "nginx", "nginx.exe"), []byte("stub"), 0o644)
+    _ = os.WriteFile(filepath.Join(runtimeRoot, "bin", "mysql", "bin", "mysqld.exe"), []byte("stub"), 0o644)
+    _ = os.WriteFile(filepath.Join(runtimeRoot, "bin", "adminer", "adminer.php"), []byte("<?php"), 0o644)
+
+    app := newAppWithRuntimeRoot(runtimeRoot)
+
+    // Port bentrok harus ditolak sebelum mengubah file konfigurasi apa pun.
+    if _, err := app.UpdateSettings(SettingsPayload{
+        HTTPPort:       80,
+        HTTPSPort:      80,
+        MySQLPort:      3306,
+        PHPCGIBasePort: 9001,
+        PHPPoolWorkers: 4,
+        SyncUserPath:   true,
+        MinimizeToTray: true,
+    }); err == nil {
+        t.Fatalf("UpdateSettings dengan bentrok HTTP/HTTPS seharusnya mengembalikan error")
+    }
+
+    res, err := app.UpdateSettings(SettingsPayload{
+        HTTPPort:       8081,
+        HTTPSPort:      8443,
+        MySQLPort:      3307,
+        PHPCGIBasePort: 9101,
+        PHPPoolWorkers: 2,
+        SyncUserPath:   true,
+        MinimizeToTray: false,
+    })
+    if err != nil {
+        t.Fatalf("UpdateSettings valid gagal: %v", err)
+    }
+    if res.Config.Ports.HTTP != 8081 || res.Config.Ports.MySQL != 3307 || res.Config.PHPPoolWorkers != 2 {
+        t.Fatalf("konfigurasi hasil UpdateSettings tidak cocok: %+v", res.Config)
+    }
+
+    nginxConf, err := os.ReadFile(filepath.Join(runtimeRoot, "etc", "nginx", "nginx.conf"))
+    if err != nil || !strings.Contains(string(nginxConf), "listen       127.0.0.1:8081 default_server;") ||
+        !strings.Contains(string(nginxConf), "server 127.0.0.1:9102") {
+        t.Fatalf("nginx.conf belum diperbarui dengan port baru:\n%s", string(nginxConf))
+    }
+
+    myIni, err := os.ReadFile(filepath.Join(runtimeRoot, "etc", "mysql", "my.ini"))
+    if err != nil || !strings.Contains(string(myIni), "port=3307") {
+        t.Fatalf("my.ini belum diperbarui dengan port=3307:\n%s", string(myIni))
+    }
+
+    adminerVHost, err := os.ReadFile(filepath.Join(runtimeRoot, "etc", "nginx", "sites-enabled", "auto.db.test.conf"))
+    if err != nil || !strings.Contains(string(adminerVHost), "listen 127.0.0.1:8081;") {
+        t.Fatalf("vhost Adminer belum diperbarui ke port 8081:\n%s", string(adminerVHost))
+    }
+
+    // Pastikan RunHealthCheck mengembalikan laporan lengkap tanpa panic.
+    health, err := app.RunHealthCheck()
+    if err != nil || len(health.Items) < 8 {
+        t.Fatalf("RunHealthCheck gagal atau tidak lengkap: %+v (%v)", health, err)
     }
 }
 

@@ -1,8 +1,10 @@
 import type {
   ActionResult,
+  AppConfig,
   DashboardState,
   DatabaseInfo,
   DatabaseOverview,
+  HealthReport,
   LogContent,
   LogSource,
   ModulesState,
@@ -10,6 +12,8 @@ import type {
   Project,
   ProjectSyncResult,
   SSLStatus,
+  SettingsPayload,
+  SettingsResult,
   SetupReport,
   ShareStatus,
   TunnelInfo,
@@ -27,6 +31,10 @@ interface WailsAppBindings {
   ReloadService(serviceId: string): Promise<void>;
   SetMinimizeToTray(enabled: boolean): Promise<void>;
   QuitApp(): Promise<void>;
+  GetSettings(): Promise<AppConfig>;
+  UpdateSettings(payload: SettingsPayload): Promise<SettingsResult>;
+  ResetDefaultSettings(): Promise<SettingsResult>;
+  RunHealthCheck(): Promise<HealthReport>;
   GetShareStatus(): Promise<ShareStatus>;
   DownloadCloudflared(): Promise<ShareStatus>;
   StartProjectShare(projectId: string): Promise<TunnelInfo>;
@@ -106,6 +114,10 @@ export const liplApi: WailsAppBindings = {
   ReloadService: (id) => getApp().ReloadService(id),
   SetMinimizeToTray: (enabled) => getApp().SetMinimizeToTray(enabled),
   QuitApp: () => getApp().QuitApp(),
+  GetSettings: () => getApp().GetSettings(),
+  UpdateSettings: (payload) => getApp().UpdateSettings(payload),
+  ResetDefaultSettings: () => getApp().ResetDefaultSettings(),
+  RunHealthCheck: () => getApp().RunHealthCheck(),
   GetShareStatus: () => getApp().GetShareStatus(),
   DownloadCloudflared: () => getApp().DownloadCloudflared(),
   StartProjectShare: (projectId) => getApp().StartProjectShare(projectId),

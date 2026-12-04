@@ -203,10 +203,19 @@ func (a *App) initializeLocked() error {
 
     a.shareMgr = share.NewManager(a.paths.BinDir, a.paths.LogsDir)
 
+    if err := a.rebuildVHostGeneratorLocked(); err != nil {
+        return err
+    }
+
+    a.rebuildDriversLocked()
+    return nil
+}
+
+func (a *App) rebuildVHostGeneratorLocked() error {
     gen, err := vhost.NewNginxGenerator(vhost.NginxGeneratorConfig{
         SitesEnabledDir: a.paths.NginxSitesEnabledDir(),
         NginxConfDir:    a.paths.NginxConfDir(),
-        SSLDir:          sslDir,
+        SSLDir:          filepath.Join(a.paths.EtcDir, "ssl"),
         AdminerDir:      a.adminerDirLocked(),
         AdminerDomain:   vhost.DefaultAdminerDomain,
         HTTPPort:        a.cfg.Ports.HTTP,
@@ -216,8 +225,6 @@ func (a *App) initializeLocked() error {
         return err
     }
     a.vhostGen = gen
-
-    a.rebuildDriversLocked()
     return nil
 }
 
@@ -380,6 +387,7 @@ func (a *App) RunFirstTimeSetup() (setup.Report, error) {
     }
 
     a.cfg = report.Config
+    _ = a.rebuildVHostGeneratorLocked()
     a.rebuildDriversLocked()
     _ = a.vhostGen.SyncAll(a.registry.List())
     return report, nil

@@ -7,6 +7,7 @@ import { HomeView } from "./views/HomeView";
 import { LogsPortsView } from "./views/LogsPortsView";
 import { ModulesView } from "./views/ModulesView";
 import { ProjectsView } from "./views/ProjectsView";
+import { SettingsView } from "./views/SettingsView";
 
 interface ToastState {
   tone: "ok" | "warn" | "err";
@@ -163,6 +164,13 @@ export default function App() {
             />
           )}
           {page === "logs" && <LogsPortsView onNotify={notify} />}
+          {page === "settings" && (
+            <SettingsView
+              runtimeRoot={dashboard?.runtimeRoot ?? ""}
+              onRefreshDashboard={refreshDashboard}
+              onNotify={notify}
+            />
+          )}
         </div>
       </main>
 

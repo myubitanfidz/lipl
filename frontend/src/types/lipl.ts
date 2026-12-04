@@ -1,4 +1,4 @@
-export type NavPage = "home" | "projects" | "database" | "modules" | "logs";
+export type NavPage = "home" | "projects" | "database" | "modules" | "logs" | "settings";
 
 export interface PortsConfig {
   http: number;
@@ -16,6 +16,38 @@ export interface AppConfig {
   phpPoolWorkers: number;
   syncUserPath: boolean;
   minimizeToTray: boolean;
+}
+
+export interface SettingsPayload {
+  httpPort: number;
+  httpsPort: number;
+  mysqlPort: number;
+  phpCgiBasePort: number;
+  phpPoolWorkers: number;
+  syncUserPath: boolean;
+  minimizeToTray: boolean;
+}
+
+export interface SettingsResult {
+  config: AppConfig;
+  restarted?: string[];
+  warnings?: string[];
+  pathSynced: boolean;
+}
+
+export interface HealthCheckItem {
+  key: string;
+  title: string;
+  status: "ok" | "warning" | "error";
+  message: string;
+}
+
+export interface HealthReport {
+  checkedAt: string;
+  overallStatus: "ok" | "warning" | "error";
+  binSizeMb: number;
+  totalSizeMb: number;
+  items: HealthCheckItem[];
 }
 
 export interface ServiceStatus {

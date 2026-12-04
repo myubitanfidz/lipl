@@ -14,6 +14,7 @@ const NAV_ITEMS: Array<{ id: NavPage; label: string }> = [
   { id: "database", label: "Database" },
   { id: "modules", label: "Modul & Versi" },
   { id: "logs", label: "Log & Port" },
+  { id: "settings", label: "Pengaturan" },
 ];
 
 export function Sidebar({
@@ -31,7 +32,7 @@ export function Sidebar({
     <aside className="sidebar">
       <div>
         <div className="brand">
-          <h1 className="brand-title">lipl</h1>
+          <h1 className="brand-title">lipl v1.0</h1>
           <p className="brand-sub">Lingkungan Pengembangan Lokal</p>
         </div>
 
