@@ -327,3 +327,29 @@ func TestAppUIReadsNonBlockingWhileOpMuHeld(t *testing.T) {
 
     <-done
 }
+
+func TestSecurityValidateExternalURLAndOpenFolderInExplorer(t *testing.T) {
+    app := newAppWithRuntimeRoot(filepath.Join(t.TempDir(), "runtime"))
+
+    for _, valid := range []string{"http://example.com", "https://example.com/path?x=1", "HTTPS://localhost:8080"} {
+        if _, err := validateExternalURL(valid); err != nil {
+            t.Fatalf("URL valid %q ditolak: %v", valid, err)
+        }
+    }
+    for _, invalid := range []string{"", "javascript:alert(1)", "file:///C:/Windows/calc.exe", "https:///nohost", "http://:8080", "ftp://example.com"} {
+        if err := app.OpenExternalURL(invalid); err == nil {
+            t.Fatalf("OpenExternalURL seharusnya menolak %q", invalid)
+        }
+    }
+
+    filePath := filepath.Join(t.TempDir(), "not-a-dir.exe")
+    if err := os.WriteFile(filePath, []byte("stub"), 0o644); err != nil {
+        t.Fatalf("gagal membuat file uji: %v", err)
+    }
+    if err := app.OpenFolderInExplorer(filePath); err == nil {
+        t.Fatalf("OpenFolderInExplorer seharusnya menolak path file biasa")
+    }
+    if err := app.OpenFolderInExplorer(filepath.Join(t.TempDir(), "missing")); err == nil {
+        t.Fatalf("OpenFolderInExplorer seharusnya menolak path yang tidak ada")
+    }
+}

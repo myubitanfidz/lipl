@@ -10,9 +10,12 @@ import (
     "fmt"
     "os"
     "os/exec"
+    "path/filepath"
     "strings"
     "syscall"
     "time"
+
+    "golang.org/x/sys/windows"
 
     "lipl/internal/ssl"
     "lipl/internal/vhost"
@@ -22,6 +25,10 @@ const (
     createNoWindowFlag uint32 = 0x08000000
     dnsFlushTimeout           = 5 * time.Second
 )
+
+var isProcessElevated = func() bool {
+    return windows.GetCurrentProcessToken().IsElevated()
+}
 
 func main() {
     action := flag.String("action", "sync", "aksi yang dijalankan (sync | trust-ca | untrust-ca)")
@@ -43,6 +50,9 @@ func run(action, domainsFile, hostsFile, certFile, caName string, skipFlush bool
     case "sync":
         if strings.TrimSpace(domainsFile) == "" {
             return errors.New("flag -domains-file wajib diisi")
+        }
+        if isProcessElevated() && !isDefaultWindowsHostsPath(hostsFile) {
+            return fmt.Errorf("flag -hosts-file tidak boleh diubah saat berelevasi; hanya %s yang diizinkan", vhost.DefaultWindowsHostsPath)
         }
         domains, err := readDomainsFile(domainsFile)
         if err != nil {
@@ -97,7 +107,7 @@ func readDomainsFile(path string) ([]string, error) {
 }
 
 func flushWindowsDNS() error {
-    dnsapi := syscall.NewLazyDLL("dnsapi.dll")
+    dnsapi := windows.NewLazySystemDLL("dnsapi.dll")
     proc := dnsapi.NewProc("DnsFlushResolverCache")
     if err := proc.Find(); err == nil {
         ret, _, _ := proc.Call()
@@ -109,7 +119,7 @@ func flushWindowsDNS() error {
     ctx, cancel := context.WithTimeout(context.Background(), dnsFlushTimeout)
     defer cancel()
 
-    cmd := exec.CommandContext(ctx, "ipconfig", "/flushdns")
+    cmd := exec.CommandContext(ctx, system32ExePath("ipconfig.exe"), "/flushdns")
     cmd.SysProcAttr = &syscall.SysProcAttr{
         HideWindow:    true,
         CreationFlags: createNoWindowFlag,
@@ -119,4 +129,18 @@ func flushWindowsDNS() error {
         return fmt.Errorf("ipconfig /flushdns gagal (%s): %w", strings.TrimSpace(string(output)), err)
     }
     return nil
+}
+
+func isDefaultWindowsHostsPath(path string) bool {
+    cleaned := filepath.Clean(strings.TrimSpace(path))
+    expected := filepath.Clean(vhost.DefaultWindowsHostsPath)
+    return strings.EqualFold(cleaned, expected)
+}
+
+func system32ExePath(name string) string {
+    root := strings.TrimSpace(os.Getenv("SystemRoot"))
+    if root == "" {
+        root = `C:\Windows`
+    }
+    return filepath.Join(root, "System32", name)
 }

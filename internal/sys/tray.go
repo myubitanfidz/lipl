@@ -12,6 +12,8 @@ import (
     "syscall"
     "time"
     "unsafe"
+
+    "golang.org/x/sys/windows"
 )
 
 const (
@@ -57,9 +59,9 @@ const (
 )
 
 var (
-    kernel32DLL         = syscall.NewLazyDLL("kernel32.dll")
-    user32DLL           = syscall.NewLazyDLL("user32.dll")
-    shell32DLL          = syscall.NewLazyDLL("shell32.dll")
+    kernel32DLL         = windows.NewLazySystemDLL("kernel32.dll")
+    user32DLL           = windows.NewLazySystemDLL("user32.dll")
+    shell32DLL          = windows.NewLazySystemDLL("shell32.dll")
     procGetModuleHandle = kernel32DLL.NewProc("GetModuleHandleW")
 
     procRegisterClassEx        = user32DLL.NewProc("RegisterClassExW")

@@ -6,6 +6,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "os"
     "os/exec"
     "path/filepath"
     "strings"
@@ -74,10 +75,18 @@ func UntrustCertInWindowsStore(commonName string) error {
 }
 
 func newHiddenCertutil(ctx context.Context, args ...string) *exec.Cmd {
-    cmd := exec.CommandContext(ctx, "certutil.exe", args...)
+    cmd := exec.CommandContext(ctx, system32ExePath("certutil.exe"), args...)
     cmd.SysProcAttr = &syscall.SysProcAttr{
         HideWindow:    true,
         CreationFlags: createNoWindowFlag,
     }
     return cmd
+}
+
+func system32ExePath(name string) string {
+    root := strings.TrimSpace(os.Getenv("SystemRoot"))
+    if root == "" {
+        root = `C:\Windows`
+    }
+    return filepath.Join(root, "System32", name)
 }

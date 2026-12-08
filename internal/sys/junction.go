@@ -9,6 +9,7 @@ import (
     "os"
     "os/exec"
     "path/filepath"
+    "regexp"
     "sort"
     "strings"
     "syscall"
@@ -20,6 +21,12 @@ const (
     fileAttributeReparsePoint = 0x0400
     createNoWindowFlag uint32 = 0x08000000
     junctionCmdTimeout        = 10 * time.Second
+    cmdShellMetachars         = "&|^%()\"<>!;\r\n\x00"
+)
+
+var (
+    validVersionFolderPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+    runMklinkJunction         = createJunctionCmd
 )
 
 // PHPVersion merepresentasikan satu folder versi PHP yang terdeteksi di runtime/bin/php.
@@ -130,6 +137,14 @@ func CreateOrReplaceJunction(linkPath string, targetPath string) error {
         return fmt.Errorf("gagal menyelesaikan path target junction: %w", err)
     }
 
+    if err := validateJunctionPath(absLink); err != nil {
+        return fmt.Errorf("path junction tidak aman: %w", err)
+    }
+    if err := validateJunctionPath(absTarget); err != nil {
+        return fmt.Errorf("path target junction tidak aman: %w", err)
+    }
+
+    var prevTarget string
     if _, statErr := os.Lstat(absLink); statErr == nil {
         reparse, attrErr := isReparsePoint(absLink)
         if attrErr != nil {
@@ -139,6 +154,8 @@ func CreateOrReplaceJunction(linkPath string, targetPath string) error {
             return fmt.Errorf("%s adalah folder biasa, bukan Directory Junction; pindahkan atau hapus manual terlebih dahulu", absLink)
         }
 
+        prevTarget, _ = ReadJunctionTarget(absLink)
+
         // os.Remove memanggil RemoveDirectoryW pada junction Windows tanpa menyentuh isi folder target.
         if err := os.Remove(absLink); err != nil {
             return fmt.Errorf("gagal melepas junction lama %s: %w", absLink, err)
@@ -147,10 +164,23 @@ func CreateOrReplaceJunction(linkPath string, targetPath string) error {
         return fmt.Errorf("gagal memeriksa path junction %s: %w", absLink, statErr)
     }
 
+    if err := runMklinkJunction(absLink, absTarget); err != nil {
+        if prevTarget != "" {
+            if rbErr := runMklinkJunction(absLink, prevTarget); rbErr != nil {
+                return fmt.Errorf("%w (rollback junction lama ke %s juga gagal: %v)", err, prevTarget, rbErr)
+            }
+        }
+        return err
+    }
+
+    return nil
+}
+
+func createJunctionCmd(absLink, absTarget string) error {
     ctx, cancel := context.WithTimeout(context.Background(), junctionCmdTimeout)
     defer cancel()
 
-    cmd := exec.CommandContext(ctx, "cmd.exe", "/C", "mklink", "/J", absLink, absTarget)
+    cmd := exec.CommandContext(ctx, system32ExePath("cmd.exe"), "/C", "mklink", "/J", absLink, absTarget)
     cmd.SysProcAttr = &syscall.SysProcAttr{
         HideWindow:    true,
         CreationFlags: createNoWindowFlag,
@@ -160,8 +190,25 @@ func CreateOrReplaceJunction(linkPath string, targetPath string) error {
     if err != nil {
         return fmt.Errorf("gagal membuat Directory Junction %s -> %s (%s): %w", absLink, absTarget, strings.TrimSpace(string(output)), err)
     }
-
     return nil
+}
+
+func validateJunctionPath(path string) error {
+    if strings.TrimSpace(path) == "" {
+        return errors.New("path tidak boleh kosong")
+    }
+    if strings.ContainsAny(path, cmdShellMetachars) {
+        return fmt.Errorf("path %q mengandung metakarakter shell tidak diizinkan", path)
+    }
+    return nil
+}
+
+func system32ExePath(name string) string {
+    root := strings.TrimSpace(os.Getenv("SystemRoot"))
+    if root == "" {
+        root = `C:\Windows`
+    }
+    return filepath.Join(root, "System32", name)
 }
 
 // ReadJunctionTarget mengembalikan direktori tujuan dari sebuah Directory Junction.
@@ -201,11 +248,11 @@ func validateVersionFolderName(name string) error {
     if trimmed == "" {
         return errors.New("nama versi PHP tidak boleh kosong")
     }
+    if name != trimmed || !validVersionFolderPattern.MatchString(name) {
+        return fmt.Errorf("nama versi PHP %q mengandung karakter tidak diizinkan", name)
+    }
     if strings.EqualFold(trimmed, currentLinkName) || trimmed == "." || trimmed == ".." {
         return fmt.Errorf("nama versi PHP %q tidak valid", name)
-    }
-    if strings.ContainsAny(trimmed, `\/:`) {
-        return fmt.Errorf("nama versi PHP %q tidak boleh mengandung pemisah direktori", name)
     }
     return nil
 }

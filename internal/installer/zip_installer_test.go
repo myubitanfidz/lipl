@@ -4,6 +4,7 @@ import (
     "archive/zip"
     "os"
     "path/filepath"
+    "strings"
     "testing"
 )
 
@@ -166,5 +167,48 @@ func TestInspectZipRejectsZipSlipAndSourceArchives(t *testing.T) {
     })
     if _, err := InspectZip(srcZip); err == nil {
         t.Fatalf("InspectZip seharusnya menolak arsip kode sumber php-src")
+    }
+}
+
+func TestInstallZipEnforcesExtractionSizeLimits(t *testing.T) {
+    origFileMax, origTotalMax := maxExtractFileBytes, maxExtractTotalBytes
+    t.Cleanup(func() {
+        maxExtractFileBytes = origFileMax
+        maxExtractTotalBytes = origTotalMax
+    })
+
+    tmp := t.TempDir()
+    binDir := filepath.Join(tmp, "bin")
+    stageTmp := filepath.Join(tmp, "tmp")
+
+    // Uji batas per-file.
+    maxExtractFileBytes = 64
+    maxExtractTotalBytes = 1024
+    bigFileZip := filepath.Join(tmp, "nginx-1.26.0.zip")
+    createTestZip(t, bigFileZip, map[string]string{
+        "nginx-1.26.0/nginx.exe": strings.Repeat("A", 128),
+    })
+    if _, err := InstallZip(InstallOptions{
+        ZipPath: bigFileZip,
+        BinDir:  binDir,
+        TmpDir:  stageTmp,
+    }); err == nil {
+        t.Fatalf("InstallZip seharusnya menolak file yang melebihi batas per-file")
+    }
+
+    // Uji batas total arsip.
+    maxExtractFileBytes = 128
+    maxExtractTotalBytes = 150
+    bigTotalZip := filepath.Join(tmp, "nginx-1.26.1.zip")
+    createTestZip(t, bigTotalZip, map[string]string{
+        "nginx-1.26.1/nginx.exe":       strings.Repeat("A", 100),
+        "nginx-1.26.1/conf/nginx.conf": strings.Repeat("B", 100),
+    })
+    if _, err := InstallZip(InstallOptions{
+        ZipPath: bigTotalZip,
+        BinDir:  binDir,
+        TmpDir:  stageTmp,
+    }); err == nil {
+        t.Fatalf("InstallZip seharusnya menolak arsip yang melebihi batas total ekstraksi")
     }
 }

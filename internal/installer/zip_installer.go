@@ -27,6 +27,10 @@ const (
 )
 
 var (
+    // Batas ukuran ekstraksi aman untuk mencegah serangan zip bomb.
+    maxExtractFileBytes  int64 = 256 * 1024 * 1024
+    maxExtractTotalBytes int64 = 1024 * 1024 * 1024
+
     phpVersionPattern   = regexp.MustCompile(`(?i)php[-_]?(\d+\.\d+(?:\.\d+)?)`)
     nginxVersionPattern = regexp.MustCompile(`(?i)nginx[-_]?(\d+\.\d+(?:\.\d+)?)`)
     mysqlVersionPattern = regexp.MustCompile(`(?i)mysql[-_]?(\d+\.\d+(?:\.\d+(?:\.\d+)?)?)`)
@@ -207,6 +211,7 @@ func InstallZip(opts InstallOptions) (InstallResult, error) {
 
     var keptFiles, trimmedFiles int
     var rawBytes, keptBytes uint64
+    var extractedBytes int64
 
     for _, entry := range reader.File {
         relPath, insideRoot, err := normalizeEntryRelPath(entry.Name, layout.rootPrefix)
@@ -241,11 +246,17 @@ func InstallZip(opts InstallOptions) (InstallResult, error) {
         if err != nil {
             return InstallResult{}, err
         }
-        if err := extractSingleFile(entry, destPath); err != nil {
+        remainingTotal := maxExtractTotalBytes - extractedBytes
+        if remainingTotal <= 0 {
+            return InstallResult{}, fmt.Errorf("total ekstraksi arsip melebihi batas aman (%d byte)", maxExtractTotalBytes)
+        }
+        written, err := extractSingleFile(entry, destPath, maxExtractFileBytes, remainingTotal)
+        if err != nil {
             return InstallResult{}, err
         }
+        extractedBytes += written
         keptFiles++
-        keptBytes += entry.UncompressedSize64
+        keptBytes += uint64(written)
     }
 
     if err := verifyCoreBinary(layout.kind, stagingDir); err != nil {
@@ -502,14 +513,22 @@ func safeJoin(baseDir string, relSlashPath string) (string, error) {
     return target, nil
 }
 
-func extractSingleFile(entry *zip.File, destPath string) error {
+func extractSingleFile(entry *zip.File, destPath string, maxFileBytes, remainingTotalBytes int64) (int64, error) {
+    limit := maxFileBytes
+    if remainingTotalBytes < limit {
+        limit = remainingTotalBytes
+    }
+    if limit <= 0 {
+        return 0, fmt.Errorf("ekstraksi %s melebihi batas ukuran aman", entry.Name)
+    }
+
     if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
-        return fmt.Errorf("gagal membuat folder untuk %s: %w", entry.Name, err)
+        return 0, fmt.Errorf("gagal membuat folder untuk %s: %w", entry.Name, err)
     }
 
     src, err := entry.Open()
     if err != nil {
-        return fmt.Errorf("gagal membuka entri ZIP %s: %w", entry.Name, err)
+        return 0, fmt.Errorf("gagal membuka entri ZIP %s: %w", entry.Name, err)
     }
     defer func() {
         _ = src.Close()
@@ -517,18 +536,24 @@ func extractSingleFile(entry *zip.File, destPath string) error {
 
     dst, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
     if err != nil {
-        return fmt.Errorf("gagal menulis file %s: %w", destPath, err)
+        return 0, fmt.Errorf("gagal menulis file %s: %w", destPath, err)
     }
 
-    _, copyErr := io.Copy(dst, src)
+    written, copyErr := io.Copy(dst, io.LimitReader(src, limit+1))
     closeErr := dst.Close()
     if copyErr != nil {
-        return fmt.Errorf("gagal mengekstrak %s: %w", entry.Name, copyErr)
+        _ = os.Remove(destPath)
+        return 0, fmt.Errorf("gagal mengekstrak %s: %w", entry.Name, copyErr)
     }
     if closeErr != nil {
-        return fmt.Errorf("gagal menutup file hasil ekstrak %s: %w", destPath, closeErr)
+        _ = os.Remove(destPath)
+        return 0, fmt.Errorf("gagal menutup file hasil ekstrak %s: %w", destPath, closeErr)
     }
-    return nil
+    if written > limit {
+        _ = os.Remove(destPath)
+        return 0, fmt.Errorf("ekstraksi %s melebihi batas ukuran aman (%d byte)", entry.Name, limit)
+    }
+    return written, nil
 }
 
 func verifyCoreBinary(kind PackageKind, stagingDir string) error {

@@ -6,6 +6,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "net/url"
     "os"
     "os/exec"
     "path/filepath"
@@ -182,15 +183,28 @@ func (a *App) StopAllShares() error {
 
 // OpenExternalURL membuka URL publik (khusus skema http:// atau https://) di browser default.
 func (a *App) OpenExternalURL(rawURL string) error {
-    cleaned := strings.TrimSpace(rawURL)
-    if !strings.HasPrefix(cleaned, "https://") && !strings.HasPrefix(cleaned, "http://") {
-        return errors.New("URL harus diawali http:// atau https://")
+    validated, err := validateExternalURL(rawURL)
+    if err != nil {
+        return err
     }
 
     a.stateMu.RLock()
     ctx := a.ctx
     a.stateMu.RUnlock()
-    return openURL(ctx, cleaned)
+    return openURL(ctx, validated)
+}
+
+func validateExternalURL(rawURL string) (string, error) {
+    cleaned := strings.TrimSpace(rawURL)
+    parsed, err := url.Parse(cleaned)
+    if err != nil {
+        return "", fmt.Errorf("URL tidak valid: %w", err)
+    }
+    scheme := strings.ToLower(parsed.Scheme)
+    if (scheme != "http" && scheme != "https") || strings.TrimSpace(parsed.Host) == "" || parsed.Hostname() == "" {
+        return "", errors.New("URL harus menggunakan skema http/https dengan host yang valid")
+    }
+    return parsed.String(), nil
 }
 
 // GetSSLStatus mengembalikan status Root CA lokal dan kepercayaannya pada Windows.
@@ -789,11 +803,22 @@ func (a *App) OpenFolderInExplorer(targetPath string) error {
     if err != nil {
         return err
     }
-    if _, err := os.Stat(absPath); err != nil {
+    info, err := os.Stat(absPath)
+    if err != nil {
         return fmt.Errorf("folder %s tidak ditemukan: %w", absPath, err)
     }
+    if !info.IsDir() {
+        return fmt.Errorf("path %s bukan direktori", absPath)
+    }
 
-    return exec.Command("explorer.exe", absPath).Start()
+    cmd := exec.Command("explorer.exe", absPath)
+    if err := cmd.Start(); err != nil {
+        return err
+    }
+    go func() {
+        _ = cmd.Wait()
+    }()
+    return nil
 }
 
 // OpenRuntimeFolder membuka direktori runtime/ utama di Windows Explorer.

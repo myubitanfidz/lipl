@@ -3,6 +3,7 @@
 package sys
 
 import (
+    "errors"
     "os"
     "path/filepath"
     "strings"
@@ -327,5 +328,56 @@ func TestEnableAvailableExtensionsBatchWritePreservesCustomBlocks(t *testing.T) 
     }
     if !infoAfter.ModTime().Equal(infoBefore.ModTime()) {
         t.Fatalf("php.ini tidak boleh ditulis ulang saat tidak ada perubahan: before=%v after=%v", infoBefore.ModTime(), infoAfter.ModTime())
+    }
+}
+
+func TestValidateVersionFolderNameAndJunctionSecurity(t *testing.T) {
+    for _, valid := range []string{"8.3.10", "php-8.4.1_nts"} {
+        if err := validateVersionFolderName(valid); err != nil {
+            t.Fatalf("nama versi valid %q ditolak: %v", valid, err)
+        }
+    }
+    for _, bad := range []string{"", " ", "current", ".", "..", "../8.3", `8.3\..\x`, "8.3 & calc", "8.3|whoami", "8.3^x", "%TEMP%", "8.3(1)", `8.3"x`, " 8.3 "} {
+        if err := validateVersionFolderName(bad); err == nil {
+            t.Fatalf("nama versi berbahaya %q seharusnya ditolak", bad)
+        }
+    }
+
+    tmp := t.TempDir()
+    v1 := filepath.Join(tmp, "8.2")
+    v2 := filepath.Join(tmp, "8.3")
+    link := filepath.Join(tmp, "current")
+    for _, d := range []string{v1, v2} {
+        if err := os.MkdirAll(d, 0o755); err != nil {
+            t.Fatalf("gagal membuat folder uji %s: %v", d, err)
+        }
+    }
+
+    if err := CreateOrReplaceJunction(link, filepath.Join(tmp, "8.3 & calc")); err == nil {
+        t.Fatalf("CreateOrReplaceJunction seharusnya menolak path dengan metakarakter shell")
+    }
+
+    if err := CreateOrReplaceJunction(link, v1); err != nil {
+        t.Fatalf("gagal membuat junction awal: %v", err)
+    }
+
+    origRunner := runMklinkJunction
+    t.Cleanup(func() { runMklinkJunction = origRunner })
+    runMklinkJunction = func(absLink, absTarget string) error {
+        if strings.EqualFold(filepath.Clean(absTarget), filepath.Clean(v2)) {
+            return errors.New("simulasi gagal mklink")
+        }
+        return origRunner(absLink, absTarget)
+    }
+
+    if err := CreateOrReplaceJunction(link, v2); err == nil {
+        t.Fatalf("CreateOrReplaceJunction seharusnya gagal saat mklink error")
+    }
+    restored, err := ReadJunctionTarget(link)
+    if err != nil {
+        t.Fatalf("junction lama gagal dipulihkan setelah rollback: %v", err)
+    }
+    if !strings.EqualFold(filepath.Clean(restored), filepath.Clean(v1)) {
+        t.Fatalf("target rollback salah: dapat %q, ingin %q", restored, v1)
     }
 }
