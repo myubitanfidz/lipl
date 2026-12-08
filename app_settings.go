@@ -99,7 +99,7 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
             warnings = append(warnings, fmt.Sprintf("Stop Nginx: %v", err))
         }
     }
-    if restartPHP {
+    if phpChanged && prevPHP != nil {
         if err := prevPHP.Stop(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Stop PHP Pool: %v", err))
         }

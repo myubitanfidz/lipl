@@ -324,15 +324,36 @@ func (m *ProcessManager) Stop(id string, timeout time.Duration) error {
         return m.stopTrackedOrphan(id)
     }
 
-    killErr := KillProcessTree(pid)
+    deadline := time.Now().Add(timeout)
+    killTimeout := timeout * 2 / 3
+    if killTimeout <= 0 {
+        killTimeout = timeout
+    }
+    killErr := killProcessTreeWithTimeout(pid, killTimeout)
     if killErr != nil && proc.cmd.Process != nil {
         killErr = proc.cmd.Process.Kill()
     }
 
+    remaining := time.Until(deadline)
+    if remaining <= 0 {
+        select {
+        case <-done:
+            return nil
+        default:
+            if killErr != nil {
+                return fmt.Errorf("gagal menghentikan proses %q (PID %d): %w", id, pid, killErr)
+            }
+            return fmt.Errorf("proses %q (PID %d) melebihi batas waktu berhenti (%s)", id, pid, timeout)
+        }
+    }
+
+    timer := time.NewTimer(remaining)
+    defer timer.Stop()
+
     select {
     case <-done:
         return nil
-    case <-time.After(timeout):
+    case <-timer.C:
         if killErr != nil {
             return fmt.Errorf("gagal menghentikan proses %q (PID %d): %w", id, pid, killErr)
         }
@@ -351,12 +372,20 @@ func (m *ProcessManager) StopAll(timeout time.Duration) error {
     }
     m.mu.RUnlock()
 
-    var errs []error
-    for _, id := range activeIDs {
-        if err := m.Stop(id, timeout); err != nil {
-            errs = append(errs, err)
-        }
+    if len(activeIDs) == 0 {
+        return nil
     }
+
+    errs := make([]error, len(activeIDs))
+    var wg sync.WaitGroup
+    wg.Add(len(activeIDs))
+    for i, id := range activeIDs {
+        go func(idx int, procID string) {
+            defer wg.Done()
+            errs[idx] = m.Stop(procID, timeout)
+        }(i, id)
+    }
+    wg.Wait()
     return errors.Join(errs...)
 }
 
@@ -469,11 +498,18 @@ func snapshotProcessNames() (map[int]string, error) {
 
 // KillProcessTree menghentikan proses beserta seluruh child process di Windows.
 func KillProcessTree(pid int) error {
+    return killProcessTreeWithTimeout(pid, systemCommandTimeout)
+}
+
+func killProcessTreeWithTimeout(pid int, timeout time.Duration) error {
     if pid < minKillablePID {
         return fmt.Errorf("menolak menghentikan PID sistem kritis Windows: %d", pid)
     }
+    if timeout <= 0 {
+        timeout = systemCommandTimeout
+    }
 
-    ctx, cancel := context.WithTimeout(context.Background(), systemCommandTimeout)
+    ctx, cancel := context.WithTimeout(context.Background(), timeout)
     defer cancel()
 
     cmd := newHiddenCommand(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
@@ -487,8 +523,28 @@ func KillProcessTree(pid int) error {
         return nil
     }
 
+    if termErr := terminateProcessWin32(pid); termErr == nil {
+        return nil
+    }
+    _, stillAlive, lookupErr = LookupProcessName(pid)
+    if lookupErr == nil && !stillAlive {
+        return nil
+    }
+
     detail := strings.TrimSpace(string(output))
     return fmt.Errorf("taskkill gagal untuk PID %d (%s): %w", pid, detail, err)
+}
+
+func terminateProcessWin32(pid int) error {
+    handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
+    if err != nil {
+        return err
+    }
+    defer func() {
+        _ = windows.CloseHandle(handle)
+    }()
+
+    return windows.TerminateProcess(handle, 1)
 }
 
 func newHiddenCommand(ctx context.Context, binary string, args ...string) *exec.Cmd {
@@ -503,14 +559,13 @@ func newHiddenCommand(ctx context.Context, binary string, args ...string) *exec.
 func (m *ProcessManager) waitProcess(proc *managedProcess) {
     exitErr := proc.cmd.Wait()
     closeQuietly(proc.logFile)
+    _ = m.pidStore.DeleteIfPID(proc.spec.ID, proc.pid)
 
     m.mu.Lock()
     proc.running = false
     proc.exitErr = exitErr
     close(proc.done)
     m.mu.Unlock()
-
-    _ = m.pidStore.DeleteIfPID(proc.spec.ID, proc.pid)
 }
 
 func (m *ProcessManager) isManagedRunning(id string) bool {

@@ -4,6 +4,7 @@ package sys
 
 import (
     "runtime"
+    "strings"
     "testing"
     "unsafe"
 )
@@ -29,6 +30,9 @@ func TestTrayLifecycleStartUpdateAndClose(t *testing.T) {
         Tooltip: "lipl - Uji System Tray",
     })
     if err != nil {
+        if strings.Contains(err.Error(), "Shell_NotifyIconW(NIM_ADD)") {
+            t.Skipf("melewati uji System Tray pada sesi non-interaktif/tanpa Explorer taskbar: %v", err)
+        }
         t.Fatalf("StartTray gagal: %v", err)
     }
     t.Cleanup(func() {

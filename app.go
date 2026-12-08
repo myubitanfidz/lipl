@@ -246,12 +246,28 @@ func (a *App) rebuildVHostGeneratorLocked() error {
     return nil
 }
 
+func phpDriverMatchesConfig(drv *drivers.PHPDriver, cfg config.AppConfig) bool {
+    if drv == nil {
+        return false
+    }
+    ports := drv.WorkerPorts()
+    if len(ports) != cfg.PHPPoolWorkers {
+        return false
+    }
+    if len(ports) > 0 && ports[0] != cfg.Ports.PHPCGIBase {
+        return false
+    }
+    return true
+}
+
 func (a *App) rebuildDriversLocked() {
-    a.php = drivers.NewPHPDriver(a.pm, drivers.PHPConfig{
-        Paths:       a.paths,
-        BasePort:    a.cfg.Ports.PHPCGIBase,
-        WorkerCount: a.cfg.PHPPoolWorkers,
-    })
+    if !phpDriverMatchesConfig(a.php, a.cfg) {
+        a.php = drivers.NewPHPDriver(a.pm, drivers.PHPConfig{
+            Paths:       a.paths,
+            BasePort:    a.cfg.Ports.PHPCGIBase,
+            WorkerCount: a.cfg.PHPPoolWorkers,
+        })
+    }
     a.nginx = drivers.NewNginxDriver(a.pm, drivers.NginxConfig{
         Paths:          a.paths,
         HTTPPort:       a.cfg.Ports.HTTP,
@@ -416,6 +432,7 @@ func (a *App) RunFirstTimeSetup() (setup.Report, error) {
     }
     runtimeRoot := a.paths.Root
     registry := a.registry
+    prevPHP := a.php
     a.stateMu.RUnlock()
 
     report, err := setup.Run(setup.Options{
@@ -423,6 +440,10 @@ func (a *App) RunFirstTimeSetup() (setup.Report, error) {
     })
     if err != nil {
         return report, err
+    }
+
+    if prevPHP != nil && !phpDriverMatchesConfig(prevPHP, report.Config) {
+        _ = prevPHP.Stop()
     }
 
     a.stateMu.Lock()
