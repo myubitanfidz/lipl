@@ -6,8 +6,10 @@ import (
     "context"
     "errors"
     "fmt"
+    "math"
     "os"
     "path/filepath"
+    "strings"
     "sync"
     "sync/atomic"
     "time"
@@ -65,6 +67,8 @@ type App struct {
     tray           *sys.Tray
     quitting        atomic.Bool
     initErr         error
+    versionCache    *drivers.BinaryVersionCache
+    versionWarmMu   sync.Mutex
     hostsHelperPath string
     runHostsHelper  func(ctx context.Context, helperExePath string, tmpDir string, domains []string) error
 }
@@ -76,7 +80,8 @@ func NewApp() *App {
 
 func newAppWithRuntimeRoot(runtimeRoot string) *App {
     app := &App{
-        runtimeRoot: runtimeRoot,
+        runtimeRoot:  runtimeRoot,
+        versionCache: drivers.NewBinaryVersionCache(),
     }
     app.initErr = app.initializeLocked()
     return app
@@ -296,6 +301,9 @@ func (a *App) rebuildDriversLocked() {
         Port:        a.cfg.Ports.MySQL,
         User:        "root",
     })
+    if a.versionCache != nil {
+        a.versionCache.Reset()
+    }
 }
 
 func (a *App) adminerDirLocked() string {
@@ -404,12 +412,43 @@ func (a *App) GetDashboardState() (DashboardState, error) {
     php := a.php
     mysql := a.mysql
     registry := a.registry
+    verCache := a.versionCache
     a.stateMu.RUnlock()
 
+    nginxSt := nginx.Status()
+    phpSt := php.Status()
+    mysqlSt := mysql.Status()
+
+    var needNginxVer, needMySQLVer bool
+    if nginxSt.Installed && verCache != nil {
+        if v, ok := verCache.Lookup(paths.NginxBinary()); ok {
+            nginxSt.Version = v
+        } else {
+            needNginxVer = true
+        }
+    }
+    if phpSt.Installed {
+        phpSt.Version = strings.TrimPrefix(cfg.ActivePHPVersion, "php-")
+    }
+    if mysqlSt.Installed && verCache != nil {
+        if v, ok := verCache.Lookup(paths.MySQLBinary()); ok {
+            mysqlSt.Version = v
+        } else {
+            needMySQLVer = true
+        }
+    }
+    if needNginxVer || needMySQLVer {
+        a.warmBinaryVersionsAsync(paths, needNginxVer, needMySQLVer)
+    }
+
+    nginxSt.MemoryMB = sumProcessWorkingSetMB(nginxSt.Running, nginxSt.PIDs)
+    phpSt.MemoryMB = sumProcessWorkingSetMB(phpSt.Running, phpSt.PIDs)
+    mysqlSt.MemoryMB = sumProcessWorkingSetMB(mysqlSt.Running, mysqlSt.PIDs)
+
     services := []drivers.ServiceStatus{
-        nginx.Status(),
-        php.Status(),
-        mysql.Status(),
+        nginxSt,
+        phpSt,
+        mysqlSt,
     }
 
     missing := make([]string, 0, 3)
@@ -755,4 +794,38 @@ func (a *App) wailsContext() (context.Context, error) {
         return nil, errors.New("konteks jendela Wails belum siap")
     }
     return ctx, nil
+}
+
+func sumProcessWorkingSetMB(running bool, pids []int) float64 {
+    if !running || len(pids) == 0 {
+        return 0
+    }
+    var total float64
+    for _, pid := range pids {
+        total += core.GetProcessWorkingSetMB(pid)
+    }
+    return math.Round(total*10) / 10
+}
+
+func (a *App) warmBinaryVersionsAsync(paths drivers.RuntimePaths, nginx, mysql bool) {
+    verCache := a.versionCache
+    if verCache == nil || a.quitting.Load() {
+        return
+    }
+    if !a.versionWarmMu.TryLock() {
+        return
+    }
+    go func() {
+        defer a.versionWarmMu.Unlock()
+        changed := false
+        if nginx && verCache.Resolve(paths.NginxBinary(), "-v") != "" {
+            changed = true
+        }
+        if mysql && verCache.Resolve(paths.MySQLBinary(), "--version") != "" {
+            changed = true
+        }
+        if changed && !a.quitting.Load() {
+            a.emitStateNotice("ok", "")
+        }
+    }()
 }

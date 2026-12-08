@@ -2,6 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatError, liplApi } from "../lib/wailsBridge";
 import type { LogSource, PortStatus } from "../types/lipl";
 
+const STACK_PROCESSES = new Set([
+  "nginx",
+  "nginx.exe",
+  "php-cgi",
+  "php-cgi.exe",
+  "mysqld",
+  "mysqld.exe",
+]);
+
 interface LogsPortsViewProps {
   onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
   windowVisible?: boolean;
@@ -82,8 +91,22 @@ export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewP
   }, [activeSource, autoRefresh, loadLog, windowVisible]);
 
   const logText = useMemo(
-    () => (lines.length > 0 ? lines.join("\n") : "Belum ada catatan log pada sumber ini."),
+    () => (lines.length > 0 ? lines.join("\n") : "No log entries yet for this source."),
     [lines]
+  );
+
+  const activeSourcePath = useMemo(
+    () => sources.find((src) => src.id === activeSource)?.path || "-",
+    [sources, activeSource]
+  );
+
+  const conflictCount = useMemo(
+    () =>
+      ports.filter(
+        (item) =>
+          item.inUse && !STACK_PROCESSES.has((item.processName ?? "").trim().toLowerCase())
+      ).length,
+    [ports]
   );
 
   const handleClearLog = async () => {
@@ -110,24 +133,26 @@ export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewP
   };
 
   return (
-    <div>
+    <div className="page">
       <div className="page-header">
         <div>
-          <h2 className="page-title">Log & Port</h2>
+          <h2 className="page-title">Logs & Ports</h2>
           <p className="page-desc">
-            Pantau log error secara langsung dan deteksi bentrok port TCP di Windows.
+            Inspect live service logs and detect Windows TCP port conflicts.
           </p>
         </div>
       </div>
 
-      <div className="card" style={{ marginBottom: 18 }}>
-        <div className="card-top">
-          <div className="btn-row">
+      <section className="panel" style={{ marginBottom: 18 }}>
+        <div className="log-toolbar">
+          <div className="tab-bar" role="tablist" aria-label="Log sources">
             {sources.map((src) => (
               <button
                 key={src.id}
                 type="button"
-                className={`btn btn-sm ${activeSource === src.id ? "btn-primary" : ""}`}
+                role="tab"
+                aria-selected={activeSource === src.id}
+                className={`tab-btn ${activeSource === src.id ? "active" : ""}`}
                 onClick={() => setActiveSource(src.id)}
               >
                 {src.label}
@@ -136,79 +161,116 @@ export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewP
           </div>
 
           <div className="btn-row" style={{ alignItems: "center" }}>
-            <label className="muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <label className="check-label">
               <input
                 type="checkbox"
                 checked={autoRefresh}
                 onChange={(e) => setAutoRefresh(e.target.checked)}
               />
-              Auto-refresh
+              <span>Auto-refresh</span>
             </label>
-            <button type="button" className="btn btn-sm" onClick={() => loadLog(activeSource)}>
-              Muat Ulang
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => loadLog(activeSource)}
+            >
+              Refresh
             </button>
-            <button type="button" className="btn btn-sm btn-danger" onClick={handleClearLog}>
-              Bersihkan
+            <button
+              type="button"
+              className="btn btn-sm btn-danger-ghost"
+              onClick={handleClearLog}
+            >
+              Clear
             </button>
           </div>
         </div>
 
-        <div className="log-box">{logText}</div>
-      </div>
+        <pre className="log-box">{logText}</pre>
 
-      <div className="card">
-        <div className="card-top">
-          <h3 className="card-title">Status Port TCP Inti</h3>
-          <button type="button" className="btn btn-sm" onClick={loadPorts}>
-            Pindai Ulang Port
+        <div className="panel-footer">
+          <span className="mono subtle truncate" title={activeSourcePath}>
+            {activeSourcePath}
+          </span>
+          <span className="mono subtle tabular">{lines.length} lines</span>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div className="btn-row" style={{ alignItems: "center" }}>
+            <h3 id="ports-table-title" className="panel-title">
+              Core TCP Ports
+            </h3>
+            {conflictCount > 0 && (
+              <span className="pill pill-err">
+                {conflictCount} {conflictCount === 1 ? "conflict" : "conflicts"}
+              </span>
+            )}
+          </div>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={loadPorts}>
+            Rescan Ports
           </button>
         </div>
 
-        <table className="table-wrap">
-          <thead>
-            <tr>
-              <th>Port</th>
-              <th>Status</th>
-              <th>PID</th>
-              <th>Proses</th>
-              <th>Aksi</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ports.map((item) => {
-              const canKill = item.inUse && (item.pid ?? 0) >= 5;
-              return (
-                <tr key={item.port}>
-                  <td className="mono">{item.port}</td>
-                  <td>
-                    {item.inUse ? (
-                      <span className="pill pill-warn">Terpakai</span>
-                    ) : (
-                      <span className="pill pill-ok">Bebas</span>
-                    )}
-                  </td>
-                  <td className="mono">{item.pid || "-"}</td>
-                  <td className="mono">{item.processName || "-"}</td>
-                  <td>
-                    {canKill ? (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger"
-                        disabled={busyPort === item.port}
-                        onClick={() => handleFreePort(item.port)}
-                      >
-                        {busyPort === item.port ? "Menghentikan..." : "Hentikan Proses"}
-                      </button>
-                    ) : (
-                      <span className="muted">-</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+        <div
+          className="table-wrapper"
+          tabIndex={0}
+          role="region"
+          aria-labelledby="ports-table-title"
+        >
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Port</th>
+                <th>Status</th>
+                <th>PID</th>
+                <th>Process</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ports.map((item) => {
+                const procName = (item.processName ?? "").trim().toLowerCase();
+                const isStack = STACK_PROCESSES.has(procName);
+                const isConflict = item.inUse && !isStack;
+                const canKill = item.inUse && (item.pid ?? 0) >= 5;
+
+                return (
+                  <tr key={item.port} className={isConflict ? "row-conflict" : undefined}>
+                    <td className="mono tabular">{item.port}</td>
+                    <td>
+                      {!item.inUse ? (
+                        <span className="pill pill-ok">Free</span>
+                      ) : isStack ? (
+                        <span className="pill pill-accent">In use (stack)</span>
+                      ) : (
+                        <span className="pill pill-err">Conflict</span>
+                      )}
+                    </td>
+                    <td className="mono tabular">{item.pid || "-"}</td>
+                    <td className="mono">{item.processName || "-"}</td>
+                    <td>
+                      {canKill ? (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-danger-ghost"
+                          disabled={busyPort === item.port}
+                          onClick={() => handleFreePort(item.port)}
+                        >
+                          {busyPort === item.port ? "Stopping..." : "Kill Process"}
+                        </button>
+                      ) : (
+                        <span className="subtle">-</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

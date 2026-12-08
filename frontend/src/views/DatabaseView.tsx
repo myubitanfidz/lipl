@@ -172,13 +172,13 @@ export function DatabaseView({
   const mysqlRunning = info?.mysql.running ?? false;
 
   return (
-    <div>
+    <div className="page">
       <div className="page-header">
         <div>
           <h2 className="page-title">Database</h2>
           <p className="page-desc">
-            Kelola MySQL lokal, buka Adminer di <span className="mono">db.test</span>, dan
-            impor/ekspor file <span className="mono">.sql</span> cepat.
+            Manage local MySQL, open Adminer at <span className="mono">db.test</span>, and
+            import or export <span className="mono">.sql</span> dumps.
           </p>
         </div>
 
@@ -189,11 +189,11 @@ export function DatabaseView({
             disabled={busyKey !== null || !info?.adminerAvailable}
             onClick={handleOpenAdminer}
           >
-            {busyKey === "adminer" ? "Menyiapkan..." : `Buka Adminer (${info?.adminerDomain ?? "db.test"})`}
+            {busyKey === "adminer" ? "Opening..." : "Open db.test"}
           </button>
           <button
             type="button"
-            className={`btn ${mysqlRunning ? "btn-danger" : "btn-success"}`}
+            className={`btn ${mysqlRunning ? "btn-danger-ghost" : "btn-success"}`}
             disabled={busyKey !== null || !info?.mysql.installed}
             onClick={toggleMySQL}
           >
@@ -202,66 +202,101 @@ export function DatabaseView({
         </div>
       </div>
 
-      <div className="card-grid">
-        <div className="card">
-          <div className="card-top">
-            <h3 className="card-title">MySQL Server</h3>
-            {mysqlRunning ? (
-              <span className="pill pill-ok">Aktif</span>
-            ) : info?.mysql.installed ? (
-              <span className="pill pill-muted">Berhenti</span>
-            ) : (
-              <span className="pill pill-warn">Belum Terpasang</span>
-            )}
+      <div className="panel">
+        <div className="split-2" style={{ gap: 1, background: "var(--border)" }}>
+          <div className="panel-body" style={{ background: "var(--surface)" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                marginBottom: 12,
+              }}
+            >
+              <h3 className="panel-title">MySQL Server</h3>
+              {mysqlRunning ? (
+                <span className="pill pill-ok">Running</span>
+              ) : info?.mysql.installed ? (
+                <span className="pill pill-muted">Stopped</span>
+              ) : (
+                <span className="pill pill-warn">Not installed</span>
+              )}
+            </div>
+            <div className="kv-list">
+              <div className="kv-row">
+                <span className="kv-key">Host</span>
+                <span className="kv-val mono">{info?.host ?? "127.0.0.1"}</span>
+              </div>
+              <div className="kv-row">
+                <span className="kv-key">Port</span>
+                <span className="kv-val mono">{info?.port ?? 3306}</span>
+              </div>
+              <div className="kv-row">
+                <span className="kv-key">User</span>
+                <span className="kv-val">{`${info?.defaultUser ?? "root"} (no password)`}</span>
+              </div>
+              <div className="kv-row">
+                <span className="kv-key">Data dir</span>
+                <span className="kv-val mono truncate" title={info?.dataDir ?? undefined}>
+                  {info?.dataDir ?? "-"}
+                </span>
+              </div>
+            </div>
           </div>
-          <div className="muted">
-            <div>
-              Host: <span className="mono">{info?.host ?? "127.0.0.1"}</span> | Port:{" "}
-              <span className="mono">{info?.port ?? 3306}</span>
-            </div>
-            <div>
-              User: <span className="mono">{info?.defaultUser ?? "root"}</span> (tanpa password
-              awal)
-            </div>
-            <div style={{ marginTop: 6 }}>
-              Data Dir: <span className="mono">{info?.dataDir ?? "-"}</span>
-            </div>
-          </div>
-        </div>
 
-        <div className="card">
-          <div className="card-top">
-            <h3 className="card-title">Adminer Web Client</h3>
-            {info?.adminerAvailable ? (
-              <span className="pill pill-ok">Siap ({info.adminerDomain})</span>
-            ) : (
-              <span className="pill pill-warn">Belum Ada File</span>
-            )}
-          </div>
-          <p className="muted" style={{ marginTop: 0, marginBottom: 8 }}>
-            Otomatis terhubung lewat <span className="mono">{info?.adminerUrl ?? "http://db.test"}</span>{" "}
-            dengan login lokal <span className="mono">root</span> tanpa password (khusus 127.0.0.1).
-          </p>
-          <div className="mono muted" style={{ fontSize: 11 }}>
-            {info?.adminerPath ?? "-"}
+          <div className="panel-body" style={{ background: "var(--surface)" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                marginBottom: 12,
+              }}
+            >
+              <h3 className="panel-title">Adminer Web Client</h3>
+              {info?.adminerAvailable ? (
+                <span className="pill pill-ok">Ready (db.test)</span>
+              ) : (
+                <span className="pill pill-warn">Missing</span>
+              )}
+            </div>
+            <div className="kv-list">
+              <div className="kv-row">
+                <span className="kv-key">URL</span>
+                <span className="kv-val mono">{info?.adminerUrl ?? "http://db.test"}</span>
+              </div>
+              <div className="kv-row">
+                <span className="kv-key">Auth</span>
+                <span className="kv-val">local root (127.0.0.1)</span>
+              </div>
+              <div className="kv-row">
+                <span className="kv-key">Binary</span>
+                <span className="kv-val mono truncate" title={info?.adminerPath ?? undefined}>
+                  {info?.adminerPath ?? "-"}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
       {pendingSQLPath && (
-        <div className="banner banner-info">
-          <div style={{ fontWeight: 600, marginBottom: 6 }}>
-            File SQL siap diimpor: <span className="mono">{pendingSQLPath}</span>
+        <div className="notice notice-info" style={{ flexWrap: "wrap", alignItems: "center" }}>
+          <div style={{ minWidth: 0, flex: "1 1 260px" }}>
+            <strong>SQL ready:</strong> <span className="mono">{pendingSQLPath}</span>
           </div>
-          <div className="btn-row" style={{ alignItems: "center" }}>
+          <div className="btn-row">
             <select
               className="select-input"
+              aria-label="Target database for SQL import"
               value={importTargetDB}
               onChange={(e) => setImportTargetDB(e.target.value)}
               disabled={!mysqlRunning || databases.length === 0}
             >
               {databases.length === 0 ? (
-                <option value="">Buat database terlebih dahulu</option>
+                <option value="">Create a database first</option>
               ) : (
                 databases.map((d) => (
                   <option key={d.name} value={d.name}>
@@ -276,122 +311,128 @@ export function DatabaseView({
               disabled={busyKey !== null || !mysqlRunning || !importTargetDB}
               onClick={() => handleImportForDB(importTargetDB, pendingSQLPath)}
             >
-              {busyKey?.startsWith("import-") ? "Mengimpor..." : "Jalankan Impor"}
+              {busyKey?.startsWith("import-") ? "Importing..." : "Run Import"}
             </button>
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm btn-ghost"
               disabled={busyKey !== null}
               onClick={() => setPendingSQLPath(null)}
             >
-              Batal
+              Cancel
             </button>
           </div>
         </div>
       )}
 
-      <div className="card" style={{ marginBottom: 18 }}>
-        <div className="card-top">
-          <h3 className="card-title">Buat Database Baru</h3>
-          <span className="muted" style={{ fontSize: 12 }}>
-            Charset otomatis: <span className="mono">utf8mb4_unicode_ci</span>
-          </span>
-        </div>
+      <div className="panel">
+        <div className="panel-header">
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <h3 id="db-table-title" className="panel-title">
+                Local Databases
+              </h3>
+              <span className="pill pill-muted mono">{databases.length}</span>
+            </div>
+            <div className="panel-subtitle">
+              <span className="mono">utf8mb4_unicode_ci</span> · drop{" "}
+              <span className="mono">.sql</span> to import
+            </div>
+          </div>
 
-        <form onSubmit={handleCreateDB} className="btn-row" style={{ alignItems: "center" }}>
-          <input
-            type="text"
-            className="input-text"
-            style={{ width: 280 }}
-            placeholder="Contoh: laravel_uks_2026"
-            value={newDBName}
-            disabled={!mysqlRunning || busyKey !== null}
-            onChange={(e) => setNewDBName(e.target.value)}
-          />
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={!mysqlRunning || busyKey !== null || !newDBName.trim()}
-          >
-            {busyKey === "create-db" ? "Membuat..." : "Buat Database"}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={!mysqlRunning || busyKey !== null}
-            onClick={() => void loadData()}
-          >
-            Muat Ulang Daftar
-          </button>
-        </form>
-      </div>
-
-      <div className="card">
-        <div className="card-top">
-          <h3 className="card-title">Daftar Database Lokal</h3>
-          <span className="muted" style={{ fontSize: 12 }}>
-            Tarik file <span className="mono">.sql</span> dari Windows Explorer ke jendela ini untuk
-            impor cepat
-          </span>
+          <form onSubmit={handleCreateDB} className="btn-row" style={{ alignItems: "center" }}>
+            <input
+              type="text"
+              className="input-text mono"
+              aria-label="New database name"
+              placeholder="new_database_name"
+              value={newDBName}
+              disabled={!mysqlRunning || busyKey !== null}
+              onChange={(e) => setNewDBName(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="btn btn-sm btn-primary"
+              disabled={!mysqlRunning || busyKey !== null || !newDBName.trim()}
+            >
+              {busyKey === "create-db" ? "Creating..." : "Create"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={!mysqlRunning || busyKey !== null}
+              onClick={() => void loadData()}
+            >
+              Refresh
+            </button>
+          </form>
         </div>
 
         {!mysqlRunning ? (
-          <div className="muted">
-            Nyalakan layanan MySQL terlebih dahulu untuk melihat daftar database dan melakukan
-            impor/ekspor.
+          <div className="empty-state">
+            Start MySQL to inspect local databases and import or export{" "}
+            <span className="mono">.sql</span> files.
           </div>
         ) : databases.length === 0 ? (
-          <div className="muted">
-            Belum ada database buatan pengguna. Buat database baru pada formulir di atas.
+          <div className="empty-state">
+            No user databases yet. Create a database above or drop a{" "}
+            <span className="mono">.sql</span> file to import.
           </div>
         ) : (
-          <table className="table-wrap">
-            <thead>
-              <tr>
-                <th>Nama Database</th>
-                <th>Tabel</th>
-                <th>Ukuran</th>
-                <th>Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {databases.map((dbItem) => (
-                <tr key={dbItem.name}>
-                  <td className="mono">{dbItem.name}</td>
-                  <td>{dbItem.tables}</td>
-                  <td className="mono">{dbItem.sizeMb.toFixed(2)} MB</td>
-                  <td>
-                    <div className="btn-row">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={busyKey !== null}
-                        onClick={() => handleImportForDB(dbItem.name)}
-                      >
-                        {busyKey === `import-${dbItem.name}` ? "Mengimpor..." : "Impor .sql"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={busyKey !== null}
-                        onClick={() => handleExportForDB(dbItem.name)}
-                      >
-                        {busyKey === `export-${dbItem.name}` ? "Mengekspor..." : "Ekspor .sql"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger"
-                        disabled={busyKey !== null}
-                        onClick={() => handleDropDB(dbItem.name)}
-                      >
-                        {confirmDropDB === dbItem.name ? "Klik Lagi Hapus" : "Hapus"}
-                      </button>
-                    </div>
-                  </td>
+          <div
+            className="table-wrapper"
+            tabIndex={0}
+            role="region"
+            aria-labelledby="db-table-title"
+          >
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Database</th>
+                  <th className="col-num">Tables</th>
+                  <th className="col-num">Size</th>
+                  <th className="col-actions">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {databases.map((dbItem) => (
+                  <tr key={dbItem.name}>
+                    <td className="mono">{dbItem.name}</td>
+                    <td className="col-num mono">{dbItem.tables}</td>
+                    <td className="col-num mono">{dbItem.sizeMb.toFixed(2)} MB</td>
+                    <td className="col-actions">
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost"
+                          disabled={busyKey !== null}
+                          onClick={() => handleImportForDB(dbItem.name)}
+                        >
+                          {busyKey === `import-${dbItem.name}` ? "Importing..." : "Import .sql"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost"
+                          disabled={busyKey !== null}
+                          onClick={() => handleExportForDB(dbItem.name)}
+                        >
+                          {busyKey === `export-${dbItem.name}` ? "Exporting..." : "Export .sql"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-danger-ghost"
+                          disabled={busyKey !== null}
+                          onClick={() => handleDropDB(dbItem.name)}
+                        >
+                          {confirmDropDB === dbItem.name ? "Confirm Drop" : "Drop"}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

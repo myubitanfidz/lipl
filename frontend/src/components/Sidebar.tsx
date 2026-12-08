@@ -4,40 +4,60 @@ interface SidebarProps {
   activePage: NavPage;
   onSelect: (page: NavPage) => void;
   dashboard: DashboardState | null;
+  coldStartMs: number | null;
   onToggleMinimizeToTray: (enabled: boolean) => void;
   onQuitApp: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: NavPage; label: string }> = [
-  { id: "home", label: "Beranda" },
-  { id: "projects", label: "Proyek" },
+  { id: "home", label: "Overview" },
+  { id: "projects", label: "Projects" },
   { id: "database", label: "Database" },
-  { id: "modules", label: "Modul & Versi" },
-  { id: "logs", label: "Log & Port" },
-  { id: "settings", label: "Pengaturan" },
+  { id: "logs", label: "Logs & Ports" },
+  { id: "settings", label: "Settings" },
 ];
 
 export function Sidebar({
   activePage,
   onSelect,
   dashboard,
+  coldStartMs,
   onToggleMinimizeToTray,
   onQuitApp,
 }: SidebarProps) {
   const runningCount = dashboard?.services.filter((s) => s.running).length ?? 0;
   const totalServices = dashboard?.services.length ?? 3;
+  const mysqlSvc = dashboard?.services.find((s) => s.id === "mysql");
+  const mysqlRamText =
+    mysqlSvc?.running && mysqlSvc.memoryMB > 0
+      ? `${mysqlSvc.memoryMB.toFixed(1)} MB`
+      : "-";
   const minimizeToTray = dashboard?.config.minimizeToTray ?? true;
+  const effectivePage: NavPage = activePage === "modules" ? "settings" : activePage;
+
+  const readyDotClass = !dashboard
+    ? "dot dot-muted"
+    : dashboard.ready
+      ? "dot dot-ok"
+      : "dot dot-warn";
+  const readyLabel = !dashboard ? "Loading..." : dashboard.ready ? "Ready" : "Setup needed";
 
   return (
     <aside className="sidebar">
       <div>
         <div className="brand">
-          <h1 className="brand-title">lipl v1.0</h1>
-          <p className="brand-sub">Lingkungan Pengembangan Lokal</p>
+          <div className="brand-row">
+            <h1 className="brand-title">lipl</h1>
+            <span className="brand-version">
+              {dashboard?.config.version ? `v${dashboard.config.version}` : "v1.0"}
+            </span>
+          </div>
+          <p className="brand-sub">Local stack panel</p>
         </div>
 
-        <nav className="nav-list">
+        <nav className="nav-list" aria-label="Main navigation">
           {NAV_ITEMS.map((item) => {
+            const isActive = effectivePage === item.id;
             const badge =
               item.id === "projects"
                 ? String(dashboard?.projectCount ?? 0)
@@ -49,7 +69,8 @@ export function Sidebar({
               <button
                 key={item.id}
                 type="button"
-                className={`nav-item ${activePage === item.id ? "active" : ""}`}
+                className={`nav-item ${isActive ? "active" : ""}`}
+                aria-current={isActive ? "page" : undefined}
                 onClick={() => onSelect(item.id)}
               >
                 <span>{item.label}</span>
@@ -61,39 +82,44 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-footer">
-        <div>
-          PHP Aktif:{" "}
-          <span className="mono">{dashboard?.config.activePhpVersion || "belum diatur"}</span>
-        </div>
-        <div style={{ marginTop: 4 }}>
-          Layanan Aktif: <strong>{runningCount}</strong> dari {totalServices}
+        <div className="telemetry-list">
+          <div className="telemetry-row" title="WebView load to first dashboard snapshot">
+            <span className="telemetry-label">Cold start</span>
+            <span className="telemetry-val">{coldStartMs !== null ? `${coldStartMs} ms` : "—"}</span>
+          </div>
+          <div className="telemetry-row" title="Live MySQL working set memory">
+            <span className="telemetry-label">MySQL RAM</span>
+            <span className="telemetry-val">{mysqlRamText}</span>
+          </div>
+          <div className="telemetry-row">
+            <span className="telemetry-label">PHP</span>
+            <span className="telemetry-val">{dashboard?.config.activePhpVersion || "—"}</span>
+          </div>
         </div>
 
-        <label
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            marginTop: 12,
-            cursor: "pointer",
-          }}
-        >
-          <input
-            type="checkbox"
-            checked={minimizeToTray}
-            onChange={(e) => onToggleMinimizeToTray(e.target.checked)}
-          />
-          <span>Minimize ke Tray</span>
-        </label>
+        <div className="sidebar-ready">
+          <span className={readyDotClass} aria-hidden="true" />
+          <span>{readyLabel}</span>
+        </div>
 
-        <button
-          type="button"
-          className="btn btn-sm btn-danger"
-          style={{ width: "100%", marginTop: 10 }}
-          onClick={onQuitApp}
-        >
-          Keluar Aplikasi
-        </button>
+        <div className="sidebar-controls">
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={minimizeToTray}
+              onChange={(e) => onToggleMinimizeToTray(e.target.checked)}
+            />
+            <span>Minimize to tray</span>
+          </label>
+
+          <button
+            type="button"
+            className="btn btn-xs btn-danger-ghost"
+            onClick={onQuitApp}
+          >
+            Quit
+          </button>
+        </div>
       </div>
     </aside>
   );

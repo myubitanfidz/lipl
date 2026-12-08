@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { formatError, liplApi } from "../lib/wailsBridge";
 import type { HealthReport, SettingsPayload } from "../types/lipl";
+import { ModulesView } from "./ModulesView";
 
 interface SettingsViewProps {
   runtimeRoot: string;
+  droppedZipPath?: string | null;
+  onConsumeZipDrop?: () => void;
   onRefreshDashboard: () => Promise<void>;
   onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
 }
+
+const noop = () => {};
 
 const DEFAULT_FORM: SettingsPayload = {
   httpPort: 80,
@@ -20,12 +25,21 @@ const DEFAULT_FORM: SettingsPayload = {
 
 export function SettingsView({
   runtimeRoot,
+  droppedZipPath,
+  onConsumeZipDrop,
   onRefreshDashboard,
   onNotify,
 }: SettingsViewProps) {
+  const [tab, setTab] = useState<"general" | "modules">("general");
   const [form, setForm] = useState<SettingsPayload>(DEFAULT_FORM);
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (droppedZipPath) {
+      setTab("modules");
+    }
+  }, [droppedZipPath]);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -117,223 +131,307 @@ export function SettingsView({
   const isBusy = busyKey !== null;
 
   return (
-    <div>
+    <div className="page">
       <div className="page-header">
         <div>
-          <h2 className="page-title">Pengaturan & Kesehatan Sistem</h2>
+          <h2 className="page-title">Settings</h2>
           <p className="page-desc">
-            Atur port layanan, jumlah worker PHP FastCGI, preferensi sistem, dan audit kesehatan
-            runtime.
+            Configure service ports, PHP pool workers, system preferences, and runtime modules.
           </p>
         </div>
 
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            liplApi.OpenRuntimeFolder().catch((err) => onNotify("err", formatError(err)))
-          }
-        >
-          Buka Folder Runtime
-        </button>
-      </div>
-
-      <form className="card" style={{ marginBottom: 18 }} onSubmit={handleSave}>
-        <div className="card-top">
-          <h3 className="card-title">Port Layanan & Pool PHP</h3>
-          <span className="mono muted">{runtimeRoot || "-"}</span>
-        </div>
-
-        <div className="form-grid">
-          <div className="form-field">
-            <label htmlFor="httpPort">Port HTTP (Nginx)</label>
-            <input
-              id="httpPort"
-              type="number"
-              min={1}
-              max={65535}
-              className="input-text"
-              value={form.httpPort}
-              disabled={isBusy}
-              onChange={(e) => setForm({ ...form, httpPort: parseNum(e.target.value, 80) })}
-            />
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="httpsPort">Port HTTPS (SSL)</label>
-            <input
-              id="httpsPort"
-              type="number"
-              min={1}
-              max={65535}
-              className="input-text"
-              value={form.httpsPort}
-              disabled={isBusy}
-              onChange={(e) => setForm({ ...form, httpsPort: parseNum(e.target.value, 443) })}
-            />
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="mysqlPort">Port MySQL</label>
-            <input
-              id="mysqlPort"
-              type="number"
-              min={1}
-              max={65535}
-              className="input-text"
-              value={form.mysqlPort}
-              disabled={isBusy}
-              onChange={(e) => setForm({ ...form, mysqlPort: parseNum(e.target.value, 3306) })}
-            />
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="phpCgiBasePort">Port Awal PHP-CGI Pool</label>
-            <input
-              id="phpCgiBasePort"
-              type="number"
-              min={1}
-              max={65535}
-              className="input-text"
-              value={form.phpCgiBasePort}
-              disabled={isBusy}
-              onChange={(e) =>
-                setForm({ ...form, phpCgiBasePort: parseNum(e.target.value, 9001) })
-              }
-            />
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="phpPoolWorkers">Jumlah Worker PHP (1-16)</label>
-            <input
-              id="phpPoolWorkers"
-              type="number"
-              min={1}
-              max={16}
-              className="input-text"
-              value={form.phpPoolWorkers}
-              disabled={isBusy}
-              onChange={(e) =>
-                setForm({ ...form, phpPoolWorkers: parseNum(e.target.value, 4) })
-              }
-            />
-          </div>
-        </div>
-
-        <div className="btn-row" style={{ gap: 18, marginBottom: 14 }}>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={form.syncUserPath}
-              disabled={isBusy}
-              onChange={(e) => setForm({ ...form, syncUserPath: e.target.checked })}
-            />
-            <span>Sinkronkan PHP & MySQL ke User PATH Windows</span>
-          </label>
-
-          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={form.minimizeToTray}
-              disabled={isBusy}
-              onChange={(e) => setForm({ ...form, minimizeToTray: e.target.checked })}
-            />
-            <span>Sembunyikan ke System Tray saat tombol tutup diklik</span>
-          </label>
-        </div>
-
-        <div className="btn-row">
-          <button type="submit" className="btn btn-primary" disabled={isBusy}>
-            {busyKey === "save" ? "Menyimpan & Menerapkan..." : "Simpan & Terapkan"}
-          </button>
-          <button type="button" className="btn" disabled={isBusy} onClick={handleReset}>
-            {busyKey === "reset" ? "Mengembalikan..." : "Reset ke Bawaan"}
-          </button>
-        </div>
-      </form>
-
-      <div className="card">
-        <div className="card-top">
-          <div>
-            <h3 className="card-title">Cek Kesehatan Sistem</h3>
-            {health && (
-              <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                Ukuran <span className="mono">runtime\bin</span>:{" "}
-                <strong>{health.binSizeMb.toFixed(1)} MB</strong> | Total{" "}
-                <span className="mono">runtime\</span>:{" "}
-                <strong>{health.totalSizeMb.toFixed(1)} MB</strong>
-              </div>
-            )}
-          </div>
-
-          <div className="btn-row" style={{ alignItems: "center" }}>
-            {health && (
-              <span
-                className={`pill ${
-                  health.overallStatus === "ok"
-                    ? "pill-ok"
-                    : health.overallStatus === "warning"
-                      ? "pill-warn"
-                      : "pill-err"
-                }`}
-              >
-                {health.overallStatus === "ok"
-                  ? "Sehat"
-                  : health.overallStatus === "warning"
-                    ? "Ada Peringatan"
-                    : "Perlu Perbaikan"}
-              </span>
-            )}
+        <div className="btn-row" style={{ alignItems: "center" }}>
+          <div className="tab-bar" role="tablist" aria-label="Settings sections">
             <button
               type="button"
-              className="btn btn-sm btn-primary"
-              disabled={isBusy}
-              onClick={() => void runHealthCheck()}
+              role="tab"
+              aria-selected={tab === "general"}
+              className={`tab-btn ${tab === "general" ? "active" : ""}`}
+              onClick={() => setTab("general")}
             >
-              {busyKey === "health" ? "Memeriksa..." : "Pindai Ulang"}
+              General & Health
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "modules"}
+              className={`tab-btn ${tab === "modules" ? "active" : ""}`}
+              onClick={() => setTab("modules")}
+            >
+              Modules & PHP
             </button>
           </div>
-        </div>
 
-        {!health ? (
-          <div className="muted">Memuat hasil audit kesehatan sistem...</div>
-        ) : (
-          <table className="table-wrap">
-            <thead>
-              <tr>
-                <th>Komponen</th>
-                <th>Status</th>
-                <th>Keterangan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {health.items.map((item) => (
-                <tr key={item.key}>
-                  <td>{item.title}</td>
-                  <td>
-                    <span
-                      className={`pill ${
-                        item.status === "ok"
-                          ? "pill-ok"
-                          : item.status === "warning"
-                            ? "pill-warn"
-                            : "pill-err"
-                      }`}
-                    >
-                      {item.status === "ok"
-                        ? "OK"
-                        : item.status === "warning"
-                          ? "Peringatan"
-                          : "Error"}
-                    </span>
-                  </td>
-                  <td className="muted">{item.message}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() =>
+              liplApi.OpenRuntimeFolder().catch((err) => onNotify("err", formatError(err)))
+            }
+          >
+            Open Runtime Folder
+          </button>
+        </div>
       </div>
+
+      {tab === "modules" ? (
+        <ModulesView
+          embedded
+          droppedZipPath={droppedZipPath ?? null}
+          onConsumeZipDrop={onConsumeZipDrop ?? noop}
+          onRefreshDashboard={onRefreshDashboard}
+          onNotify={onNotify}
+        />
+      ) : (
+        <div className="section-group">
+          <form className="section-group" onSubmit={handleSave}>
+            <section>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "baseline",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  marginBottom: 12,
+                  flexWrap: "wrap",
+                }}
+              >
+                <h3 className="panel-title">Network & PHP Pool</h3>
+                <span className="mono subtle truncate" title={runtimeRoot || "-"}>
+                  {runtimeRoot || "-"}
+                </span>
+              </div>
+
+              <div className="form-grid">
+                <div className="form-field">
+                  <label htmlFor="httpPort">HTTP Port (Nginx)</label>
+                  <input
+                    id="httpPort"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    className="input-text mono"
+                    value={form.httpPort}
+                    disabled={isBusy}
+                    onChange={(e) => setForm({ ...form, httpPort: parseNum(e.target.value, 80) })}
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor="httpsPort">HTTPS Port (SSL)</label>
+                  <input
+                    id="httpsPort"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    className="input-text mono"
+                    value={form.httpsPort}
+                    disabled={isBusy}
+                    onChange={(e) => setForm({ ...form, httpsPort: parseNum(e.target.value, 443) })}
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor="mysqlPort">MySQL Port</label>
+                  <input
+                    id="mysqlPort"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    className="input-text mono"
+                    value={form.mysqlPort}
+                    disabled={isBusy}
+                    onChange={(e) =>
+                      setForm({ ...form, mysqlPort: parseNum(e.target.value, 3306) })
+                    }
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor="phpCgiBasePort">PHP-CGI Pool Base Port</label>
+                  <input
+                    id="phpCgiBasePort"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    className="input-text mono"
+                    value={form.phpCgiBasePort}
+                    disabled={isBusy}
+                    onChange={(e) =>
+                      setForm({ ...form, phpCgiBasePort: parseNum(e.target.value, 9001) })
+                    }
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor="phpPoolWorkers">PHP Workers (1-16)</label>
+                  <input
+                    id="phpPoolWorkers"
+                    type="number"
+                    min={1}
+                    max={16}
+                    className="input-text mono"
+                    value={form.phpPoolWorkers}
+                    disabled={isBusy}
+                    onChange={(e) =>
+                      setForm({ ...form, phpPoolWorkers: parseNum(e.target.value, 4) })
+                    }
+                  />
+                </div>
+              </div>
+            </section>
+
+            <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: 0 }} />
+
+            <section>
+              <h3 className="panel-title" style={{ marginBottom: 12 }}>
+                System Behavior
+              </h3>
+
+              <div className="btn-row" style={{ gap: 18, marginBottom: 14 }}>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={form.syncUserPath}
+                    disabled={isBusy}
+                    onChange={(e) => setForm({ ...form, syncUserPath: e.target.checked })}
+                  />
+                  <span>Sync PHP & MySQL to Windows User PATH</span>
+                </label>
+
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={form.minimizeToTray}
+                    disabled={isBusy}
+                    onChange={(e) => setForm({ ...form, minimizeToTray: e.target.checked })}
+                  />
+                  <span>Minimize to System Tray when closing window</span>
+                </label>
+              </div>
+
+              <div className="btn-row">
+                <button type="submit" className="btn btn-primary" disabled={isBusy}>
+                  {busyKey === "save" ? "Saving & Applying..." : "Save & Apply"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={isBusy}
+                  onClick={handleReset}
+                >
+                  {busyKey === "reset" ? "Resetting..." : "Reset Defaults"}
+                </button>
+              </div>
+            </section>
+          </form>
+
+          <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: 0 }} />
+
+          <section>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                marginBottom: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <div>
+                <h3 id="health-table-title" className="panel-title">
+                  System Health
+                </h3>
+                {health && (
+                  <div className="subtle" style={{ fontSize: 12, marginTop: 2 }}>
+                    <span className="mono">runtime\bin</span>:{" "}
+                    <strong className="mono tabular">{health.binSizeMb.toFixed(1)} MB</strong> |
+                    Total <span className="mono">runtime\</span>:{" "}
+                    <strong className="mono tabular">{health.totalSizeMb.toFixed(1)} MB</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="btn-row" style={{ alignItems: "center" }}>
+                {health && (
+                  <span
+                    className={`pill ${
+                      health.overallStatus === "ok"
+                        ? "pill-ok"
+                        : health.overallStatus === "warning"
+                          ? "pill-warn"
+                          : "pill-err"
+                    }`}
+                  >
+                    {health.overallStatus === "ok"
+                      ? "Healthy"
+                      : health.overallStatus === "warning"
+                        ? "Warning"
+                        : "Needs Attention"}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={isBusy}
+                  onClick={() => void runHealthCheck()}
+                >
+                  {busyKey === "health" ? "Scanning..." : "Re-scan"}
+                </button>
+              </div>
+            </div>
+
+            <div className="panel">
+              {!health ? (
+                <div className="empty-state">Running system health audit...</div>
+              ) : (
+                <div
+                  className="table-wrapper"
+                  tabIndex={0}
+                  role="region"
+                  aria-labelledby="health-table-title"
+                >
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Component</th>
+                        <th>Status</th>
+                        <th>Details</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {health.items.map((item) => (
+                        <tr key={item.key}>
+                          <td>{item.title}</td>
+                          <td>
+                            <span
+                              className={`pill ${
+                                item.status === "ok"
+                                  ? "pill-ok"
+                                  : item.status === "warning"
+                                    ? "pill-warn"
+                                    : "pill-err"
+                              }`}
+                            >
+                              {item.status === "ok"
+                                ? "OK"
+                                : item.status === "warning"
+                                  ? "Warning"
+                                  : "Error"}
+                            </span>
+                          </td>
+                          <td className="subtle">{item.message}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

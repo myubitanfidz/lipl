@@ -332,19 +332,23 @@ export function ProjectsView({
   const isBusy = busyKey !== null;
 
   return (
-    <div>
+    <div className="page">
       <div className="page-header">
         <div>
-          <h2 className="page-title">Proyek Lintas Drive</h2>
+          <h2 className="page-title">Projects</h2>
           <p className="page-desc">
-            Tarik folder proyek dari partisi mana saja untuk vhost .test, HTTPS lokal, dan Share
-            Publik.
+            Cross-drive web project folders with .test vhosts, local HTTPS, and public tunnels.
           </p>
         </div>
 
         <div className="btn-row">
-          <button type="button" className="btn" disabled={isBusy} onClick={handleSyncHosts}>
-            Sinkronkan Hosts & VHost
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={isBusy}
+            onClick={handleSyncHosts}
+          >
+            Sync Hosts & VHosts
           </button>
           <button
             type="button"
@@ -352,12 +356,12 @@ export function ProjectsView({
             disabled={isBusy}
             onClick={handlePickAndAdd}
           >
-            Pilih Folder Proyek
+            Add Project Folder
           </button>
         </div>
       </div>
 
-      <div className={`banner ${sslStatus?.rootTrusted ? "banner-info" : "banner-warn"}`}>
+      <div className={`notice ${sslStatus?.rootTrusted ? "notice-info" : "notice-warn"}`}>
         <div
           style={{
             display: "flex",
@@ -368,13 +372,13 @@ export function ProjectsView({
           }}
         >
           <div>
-            <strong>Auto-SSL Lokal (Native x509): </strong>
+            <strong>Auto-SSL CA: </strong>
             {sslStatus?.rootTrusted ? (
-              <span>Root CA sudah dipercaya Windows. HTTPS proyek tampil hijau di browser.</span>
+              <span>Windows trusts the local Root CA. Local HTTPS certificates are valid.</span>
             ) : (
               <span>
-                Root CA belum dipasang ke Windows Root Store. Pasang sekali agar browser percaya
-                sertifikat <span className="mono">https://*.test</span>.
+                Local Root CA is not trusted by Windows yet for{" "}
+                <span className="mono">https://*.test</span>.
               </span>
             )}
           </div>
@@ -385,13 +389,13 @@ export function ProjectsView({
               disabled={isBusy}
               onClick={handleTrustRootCA}
             >
-              {busyKey === "trust-ca" ? "Memasang..." : "Pasang Root CA ke Windows"}
+              {busyKey === "trust-ca" ? "Installing..." : "Trust Root CA"}
             </button>
           )}
         </div>
       </div>
 
-      <div className={`banner ${shareStatus?.installed ? "banner-info" : "banner-warn"}`}>
+      <div className={`notice ${shareStatus?.installed ? "notice-info" : "notice-warn"}`}>
         <div
           style={{
             display: "flex",
@@ -402,15 +406,16 @@ export function ProjectsView({
           }}
         >
           <div>
-            <strong>Share Publik (Cloudflare Quick Tunnel): </strong>
+            <strong>Cloudflare Quick Tunnel: </strong>
             {shareStatus?.installed ? (
               <span>
-                Siap dipakai tanpa akun Cloudflare ({shareStatus.activeCount} tunnel aktif).
+                Installed (<span className="mono tabular">{shareStatus.activeCount}</span> active{" "}
+                {shareStatus.activeCount === 1 ? "tunnel" : "tunnels"}).
               </span>
             ) : (
               <span>
-                Binary <span className="mono">cloudflared.exe</span> belum terpasang. Unduh satu
-                klik untuk membagikan proyek ke internet.
+                <span className="mono">cloudflared.exe</span> is not installed. Download to share
+                local projects publicly.
               </span>
             )}
           </div>
@@ -422,28 +427,45 @@ export function ProjectsView({
                 disabled={isBusy}
                 onClick={handleDownloadCloudflared}
               >
-                {busyKey === "download-cf"
-                  ? downloadProgress && downloadProgress.total > 0
-                    ? `Mengunduh ${downloadProgress.percent}%...`
-                    : downloadProgress && downloadProgress.downloaded > 0
-                      ? `Mengunduh ${(downloadProgress.downloaded / (1024 * 1024)).toFixed(1)} MB...`
-                      : "Mengunduh..."
-                  : "Unduh cloudflared Otomatis"}
+                {busyKey === "download-cf" ? "Downloading..." : "Download cloudflared"}
               </button>
             ) : (
               shareStatus.activeCount > 0 && (
                 <button
                   type="button"
-                  className="btn btn-sm btn-danger"
+                  className="btn btn-sm btn-danger-ghost"
                   disabled={isBusy}
                   onClick={handleStopAllShares}
                 >
-                  Hentikan Semua Tunnel
+                  Stop All Tunnels
                 </button>
               )
             )}
           </div>
         </div>
+
+        {(busyKey === "download-cf" || downloadProgress !== null) && (
+          <div className="progress-wrap" style={{ marginTop: 10 }}>
+            <div className="progress-meta">
+              <span>Downloading cloudflared.exe</span>
+              <span className="mono tabular">
+                {downloadProgress && downloadProgress.total > 0
+                  ? `${downloadProgress.percent}%`
+                  : downloadProgress && downloadProgress.downloaded > 0
+                    ? `${(downloadProgress.downloaded / (1024 * 1024)).toFixed(1)} MB`
+                    : "Connecting..."}
+              </span>
+            </div>
+            <progress
+              className="progress-bar"
+              aria-label="Downloading cloudflared.exe"
+              max={100}
+              {...(downloadProgress && downloadProgress.total > 0
+                ? { value: downloadProgress.percent }
+                : {})}
+            />
+          </div>
+        )}
       </div>
 
       <div
@@ -459,168 +481,183 @@ export function ProjectsView({
           setDragging(false);
         }}
       >
-        <div style={{ fontWeight: 600, marginBottom: 6 }}>
-          Tarik & Lepas Folder Proyek dari Windows Explorer ke Sini
+        <div style={{ fontWeight: 600, marginBottom: 4 }}>
+          Drop a project folder from any drive
         </div>
         <div className="muted" style={{ marginBottom: 12 }}>
-          Folder Laravel otomatis diarahkan ke <span className="mono">/public</span>. Opsional isi
-          domain kustom sebelum klik Pilih Folder:
+          Laravel roots auto-target <span className="mono">/public</span>. Optional custom domain
+          before picking a folder:
         </div>
         <input
           type="text"
-          className="input-text"
+          className="input-text mono"
           style={{ width: 280 }}
-          placeholder="Contoh: uks-digital.test (opsional)"
+          placeholder="example.test (optional)"
+          aria-label="Custom domain (optional)"
           value={customDomain}
           onChange={(e) => setCustomDomain(e.target.value)}
         />
       </div>
 
-      {projects.length === 0 ? (
-        <div className="card muted">
-          Belum ada proyek terdaftar. Tarik folder proyek atau klik <strong>Pilih Folder Proyek</strong>.
+      <div className="panel">
+        <div className="panel-header">
+          <span>Registered Projects</span>
+          <span className="mono muted tabular">{projects.length}</span>
         </div>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {projects.map((project) => {
-            const activeTunnel = tunnelByProject.get(project.id);
-            const sharingThis = busyKey === `share-${project.id}`;
 
-            return (
-              <div className="card" key={project.id}>
-                <div className="card-top">
-                  <div>
-                    <h3 className="card-title">
-                      {project.sslEnabled ? "https://" : "http://"}
-                      {project.domain}
-                    </h3>
-                    <div className="mono muted" style={{ marginTop: 2 }}>
-                      {project.rootPath}
-                    </div>
-                  </div>
-                  <div className="btn-row">
-                    {activeTunnel && <span className="pill pill-ok">Publik Aktif</span>}
-                    <span className={`pill ${project.sslEnabled ? "pill-ok" : "pill-muted"}`}>
-                      {project.sslEnabled ? "HTTPS" : "HTTP"}
-                    </span>
-                    <span className="pill pill-ok">{project.framework}</span>
-                  </div>
-                </div>
+        {projects.length === 0 ? (
+          <div className="empty-state">
+            No registered projects yet. Drop a folder above or click{" "}
+            <strong>Add Project Folder</strong>.
+          </div>
+        ) : (
+          <div className="row-list">
+            {projects.map((project) => {
+              const activeTunnel = tunnelByProject.get(project.id);
+              const sharingThis = busyKey === `share-${project.id}`;
 
-                <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>
-                  Document Root: <span className="mono">{project.documentRoot}</span>
-                </div>
-
-                {activeTunnel && (
-                  <div className="banner banner-info" style={{ marginBottom: 12, padding: "10px 12px" }}>
+              return (
+                <div className="row-item" key={project.id}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 12,
+                      flexWrap: "wrap",
+                    }}
+                  >
                     <div
                       style={{
                         display: "flex",
                         alignItems: "center",
-                        justifyContent: "space-between",
                         gap: 10,
-                        flexWrap: "wrap",
+                        minWidth: 0,
+                        flex: "1 1 280px",
                       }}
                     >
-                      <div>
-                        <div style={{ fontSize: 12 }} className="muted">
-                          URL Publik Sementara (berhenti otomatis saat ditutup):
-                        </div>
-                        <div className="mono" style={{ fontWeight: 600 }}>
-                          {activeTunnel.publicUrl}
-                        </div>
-                      </div>
+                      <span className="mono" style={{ fontWeight: 600, flexShrink: 0 }}>
+                        {project.sslEnabled ? "https://" : "http://"}
+                        {project.domain}
+                      </span>
+                      <span className="mono muted truncate" title={project.rootPath}>
+                        {project.rootPath}
+                      </span>
+                    </div>
+
+                    <div className="btn-row" style={{ flexShrink: 0 }}>
+                      {activeTunnel && (
+                        <span className="pill pill-ok">
+                          <span className="dot dot-ok" />
+                          Tunnel active (HTTP/2)
+                        </span>
+                      )}
+                      <span className={`pill ${project.sslEnabled ? "pill-ok" : "pill-muted"}`}>
+                        {project.sslEnabled ? "HTTPS" : "HTTP"}
+                      </span>
+                      <span className="pill pill-muted">{project.framework}</span>
+                    </div>
+                  </div>
+
+                  <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                    Document root:{" "}
+                    <span className="mono subtle">{project.documentRoot}</span>
+                  </div>
+
+                  {activeTunnel && (
+                    <div className="tunnel-bar">
+                      <span className="mono truncate">{activeTunnel.publicUrl}</span>
                       <div className="btn-row">
                         <button
                           type="button"
-                          className="btn btn-sm"
+                          className="btn btn-xs btn-ghost"
                           onClick={() => void handleCopyURL(activeTunnel.publicUrl)}
                         >
-                          Salin URL
+                          Copy URL
                         </button>
                         <button
                           type="button"
-                          className="btn btn-sm btn-primary"
+                          className="btn btn-xs btn-primary"
                           onClick={() =>
                             liplApi
                               .OpenExternalURL(activeTunnel.publicUrl)
                               .catch((err) => onNotify("err", formatError(err)))
                           }
                         >
-                          Buka URL Publik
+                          Open Public URL
                         </button>
                       </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() =>
-                      liplApi
-                        .OpenProjectInBrowser(project.domain)
-                        .catch((err) => onNotify("err", formatError(err)))
-                    }
-                  >
-                    Buka Browser
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${activeTunnel ? "btn-danger" : "btn-success"}`}
-                    disabled={isBusy || (!activeTunnel && !shareStatus?.installed)}
-                    onClick={() => handleToggleShare(project)}
-                  >
-                    {sharingThis
-                      ? activeTunnel
-                        ? "Menghentikan..."
-                        : "Membuka Tunnel..."
-                      : activeTunnel
-                        ? "Hentikan Share"
-                        : "Share Publik"}
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${project.sslEnabled ? "" : "btn-success"}`}
-                    disabled={isBusy}
-                    onClick={() => handleToggleSSL(project)}
-                  >
-                    {project.sslEnabled ? "Matikan HTTPS" : "Aktifkan HTTPS"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      liplApi
-                        .OpenFolderInExplorer(project.rootPath)
-                        .catch((err) => onNotify("err", formatError(err)))
-                    }
-                  >
-                    Buka Folder
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={isBusy}
-                    onClick={() => handleRelocate(project)}
-                  >
-                    Ubah Lokasi
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger"
-                    disabled={isBusy}
-                    onClick={() => handleRemove(project)}
-                  >
-                    Hapus
-                  </button>
+                  <div className="btn-row" style={{ marginTop: 10 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() =>
+                        liplApi
+                          .OpenProjectInBrowser(project.domain)
+                          .catch((err) => onNotify("err", formatError(err)))
+                      }
+                    >
+                      Open
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${activeTunnel ? "btn-danger-ghost" : "btn-success"}`}
+                      disabled={isBusy || (!activeTunnel && !shareStatus?.installed)}
+                      onClick={() => handleToggleShare(project)}
+                    >
+                      {sharingThis
+                        ? activeTunnel
+                          ? "Stopping..."
+                          : "Starting..."
+                        : activeTunnel
+                          ? "Stop Share"
+                          : "Share"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      disabled={isBusy}
+                      onClick={() => handleToggleSSL(project)}
+                    >
+                      {project.sslEnabled ? "Disable HTTPS" : "Enable HTTPS"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() =>
+                        liplApi
+                          .OpenFolderInExplorer(project.rootPath)
+                          .catch((err) => onNotify("err", formatError(err)))
+                      }
+                    >
+                      Folder
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      disabled={isBusy}
+                      onClick={() => handleRelocate(project)}
+                    >
+                      Relocate
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-ghost"
+                      disabled={isBusy}
+                      onClick={() => handleRemove(project)}
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

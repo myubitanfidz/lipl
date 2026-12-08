@@ -3,6 +3,7 @@ import { formatError, liplApi } from "../lib/wailsBridge";
 import type { ModulesState, ZipPackageInfo } from "../types/lipl";
 
 interface ModulesViewProps {
+  embedded?: boolean;
   droppedZipPath: string | null;
   onConsumeZipDrop: () => void;
   onRefreshDashboard: () => Promise<void>;
@@ -10,6 +11,7 @@ interface ModulesViewProps {
 }
 
 export function ModulesView({
+  embedded = false,
   droppedZipPath,
   onConsumeZipDrop,
   onRefreshDashboard,
@@ -136,25 +138,27 @@ export function ModulesView({
   };
 
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h2 className="page-title">Modul & Versi</h2>
-          <p className="page-desc">
-            Tarik arsip ZIP resmi PHP NTS, Nginx, atau MySQL untuk pemasangan dan pemangkasan
-            otomatis.
-          </p>
-        </div>
+    <div className={embedded ? "section-group" : "page"}>
+      {!embedded && (
+        <div className="page-header">
+          <div>
+            <h2 className="page-title">Modules & Versions</h2>
+            <p className="page-desc">
+              Drop official PHP NTS, Nginx, or MySQL ZIP archives for automatic install and
+              trimming.
+            </p>
+          </div>
 
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busyKey !== null}
-          onClick={handlePickZip}
-        >
-          {busyKey === "inspect-zip" ? "Memindai ZIP..." : "Pasang dari File ZIP"}
-        </button>
-      </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busyKey !== null}
+            onClick={handlePickZip}
+          >
+            {busyKey === "inspect-zip" ? "Scanning ZIP..." : "Install from ZIP"}
+          </button>
+        </div>
+      )}
 
       <div
         className={`dropzone ${dragging ? "dragging" : ""}`}
@@ -170,42 +174,54 @@ export function ModulesView({
         }}
       >
         <div style={{ fontWeight: 600, marginBottom: 4 }}>
-          Tarik & Lepas File .ZIP Resmi (PHP NTS, Nginx, atau MySQL) ke Sini
+          Drag & Drop Official .ZIP Archive (PHP NTS, Nginx, or MySQL) Here
         </div>
-        <div className="muted">
-          Folder ganda otomatis dirapikan dan file sampah (<span className="mono">.lib</span>,{" "}
-          <span className="mono">.pdb</span>, <span className="mono">dev/</span>,{" "}
-          <span className="mono">include/</span>, <span className="mono">docs/</span>) langsung
-          dipangkas saat ekstraksi.
+        <div className="subtle">
+          Nested folders are flattened automatically and non-runtime files (
+          <span className="mono">.lib</span>, <span className="mono">.pdb</span>,{" "}
+          <span className="mono">dev/</span>, <span className="mono">include/</span>,{" "}
+          <span className="mono">docs/</span>) are trimmed during extraction.
         </div>
+        {embedded && (
+          <div className="btn-row" style={{ justifyContent: "center", marginTop: 12 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={busyKey !== null}
+              onClick={handlePickZip}
+            >
+              {busyKey === "inspect-zip" ? "Scanning ZIP..." : "Install from ZIP"}
+            </button>
+          </div>
+        )}
       </div>
 
       {pendingZip && (
         <div className="banner banner-info">
           <div style={{ fontWeight: 600, marginBottom: 6 }}>
-            Siap Pasang: {pendingZip.displayName}{" "}
+            Ready to Install: {pendingZip.displayName}{" "}
             <span className="mono">({pendingZip.versionName})</span>
           </div>
-          <div className="muted" style={{ marginBottom: 10 }}>
-            File: <span className="mono">{pendingZip.fileName}</span> | Ukuran terpasang:{" "}
-            <strong>{pendingZip.trimmedSizeMb.toFixed(1)} MB</strong> dari{" "}
-            {pendingZip.rawSizeMb.toFixed(1)} MB (hemat{" "}
-            <strong>{pendingZip.savedSizeMb.toFixed(1)} MB</strong>, {pendingZip.trimmedFiles}{" "}
-            file sampah dilewati).
+          <div className="subtle" style={{ marginBottom: 10 }}>
+            File: <span className="mono">{pendingZip.fileName}</span> | Installed size:{" "}
+            <strong className="mono tabular">{pendingZip.trimmedSizeMb.toFixed(1)} MB</strong>{" "}
+            from <span className="mono tabular">{pendingZip.rawSizeMb.toFixed(1)} MB</span>{" "}
+            (saved{" "}
+            <strong className="mono tabular">{pendingZip.savedSizeMb.toFixed(1)} MB</strong>,{" "}
+            <span className="mono tabular">{pendingZip.trimmedFiles}</span> trimmed files
+            skipped).
           </div>
 
           <div className="btn-row" style={{ alignItems: "center" }}>
             {pendingZip.kind === "php" && (
-              <label
-                style={{ display: "flex", alignItems: "center", gap: 6, marginRight: 8, cursor: "pointer" }}
-              >
+              <label className="check-label" style={{ marginRight: 8 }}>
                 <input
                   type="checkbox"
                   checked={activatePHPOnInstall}
                   disabled={busyKey !== null}
                   onChange={(e) => setActivatePHPOnInstall(e.target.checked)}
                 />
-                <span>Langsung jadikan versi PHP aktif</span>
+                <span>Activate as current PHP version</span>
               </label>
             )}
             <button
@@ -214,113 +230,145 @@ export function ModulesView({
               disabled={busyKey !== null}
               onClick={handleConfirmInstallZip}
             >
-              {busyKey === "install-zip" ? "Mengekstrak & Memasang..." : "Pasang Sekarang"}
+              {busyKey === "install-zip" ? "Extracting & Installing..." : "Install Now"}
             </button>
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm btn-ghost"
               disabled={busyKey !== null}
               onClick={() => setPendingZip(null)}
             >
-              Batal
+              Cancel
             </button>
           </div>
         </div>
       )}
 
-      <div className="card" style={{ marginBottom: 18 }}>
-        <div className="card-top">
-          <h3 className="card-title">Switcher Versi PHP</h3>
-          <span className="mono muted">Aktif: {state?.activePhpVersion || "belum ada"}</span>
-        </div>
+      <div className="section-group">
+        <section className="panel">
+          <div className="panel-header">
+            <h3 className="panel-title">PHP Version Switcher</h3>
+            <span className="mono subtle">Active: {state?.activePhpVersion || "none"}</span>
+          </div>
 
-        {!state || state.phpVersions.length === 0 ? (
-          <div className="muted">
-            Belum ada versi PHP NTS terdeteksi di folder <span className="mono">runtime\bin\php</span>.
-          </div>
-        ) : (
-          <div className="btn-row">
-            {state.phpVersions.map((ver) => (
-              <button
-                key={ver.name}
-                type="button"
-                className={`btn ${ver.active ? "btn-primary" : ""}`}
-                disabled={busyKey !== null || ver.active || !ver.hasCgi}
-                onClick={() => handleSwitchPHP(ver.name)}
-              >
-                {ver.name} {ver.active ? "(Aktif)" : ""}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+          {!state || state.phpVersions.length === 0 ? (
+            <div className="empty-state">
+              No PHP NTS versions detected in <span className="mono">runtime\bin\php</span>.
+            </div>
+          ) : (
+            <div style={{ padding: "14px 16px" }}>
+              <div className="btn-row">
+                {state.phpVersions.map((ver) => (
+                  <button
+                    key={ver.name}
+                    type="button"
+                    className={`btn btn-sm ${ver.active ? "btn-primary" : "btn-ghost"}`}
+                    disabled={busyKey !== null || ver.active || !ver.hasCgi}
+                    onClick={() => handleSwitchPHP(ver.name)}
+                  >
+                    {ver.name} {ver.active ? "(Active)" : ""}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
 
-      <div className="card" style={{ marginBottom: 18 }}>
-        <div className="card-top">
-          <div>
-            <h3 className="card-title">Ekstensi php.ini</h3>
-            <div className="mono muted">{state?.phpIniPath || "-"}</div>
+        <section className="panel">
+          <div className="panel-header">
+            <div style={{ minWidth: 0 }}>
+              <h3 className="panel-title">php.ini Extensions</h3>
+              <div className="mono subtle truncate" title={state?.phpIniPath || "-"}>
+                {state?.phpIniPath || "-"}
+              </div>
+            </div>
+            <input
+              type="text"
+              className="input-text"
+              placeholder="Filter extensions (pdo, gd, intl)..."
+              aria-label="Filter php.ini extensions"
+              value={extQuery}
+              onChange={(e) => setExtQuery(e.target.value)}
+            />
           </div>
-          <input
-            type="text"
-            className="input-text"
-            placeholder="Cari ekstensi (pdo, gd, intl)..."
-            value={extQuery}
-            onChange={(e) => setExtQuery(e.target.value)}
-          />
-        </div>
 
-        {filteredExtensions.length === 0 ? (
-          <div className="muted">
-            Tidak ada ekstensi yang ditampilkan. Pastikan versi PHP aktif memiliki file{" "}
-            <span className="mono">php.ini</span>.
-          </div>
-        ) : (
-          <div className="ext-grid">
-            {filteredExtensions.map((ext) => (
-              <label className="ext-item" key={ext.name}>
-                <span>
-                  <span className="mono">{ext.name}</span>
-                  {!ext.available && (
-                    <span className="muted" style={{ fontSize: 11, marginLeft: 4 }}>
-                      (tanpa DLL)
+          {filteredExtensions.length === 0 ? (
+            <div className="empty-state">
+              No extensions match. Ensure the active PHP version has a{" "}
+              <span className="mono">php.ini</span> file.
+            </div>
+          ) : (
+            <div style={{ padding: "14px 16px" }}>
+              <div className="ext-grid">
+                {filteredExtensions.map((ext) => (
+                  <label className="ext-item check-label" key={ext.name}>
+                    <span>
+                      <span className="mono">{ext.name}</span>
+                      {!ext.available && (
+                        <span className="subtle" style={{ fontSize: 11, marginLeft: 4 }}>
+                          (no DLL)
+                        </span>
+                      )}
                     </span>
-                  )}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={ext.enabled}
-                  disabled={busyKey !== null}
-                  onChange={(e) => handleToggleExt(ext.name, e.target.checked)}
-                />
-              </label>
-            ))}
-          </div>
-        )}
-      </div>
+                    <input
+                      type="checkbox"
+                      checked={ext.enabled}
+                      disabled={busyKey !== null}
+                      onChange={(e) => handleToggleExt(ext.name, e.target.checked)}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
 
-      <h3 style={{ margin: "0 0 12px" }}>Katalog Modul Server</h3>
-      <div className="card-grid">
-        {(state?.modules ?? []).map((mod) => (
-          <div className="card" key={mod.id}>
-            <div className="card-top">
-              <h4 className="card-title">{mod.name}</h4>
-              {mod.comingSoon ? (
-                <span className="pill pill-muted">Belum Terpasang</span>
-              ) : mod.installed ? (
-                <span className="pill pill-ok">Terpasang</span>
-              ) : (
-                <span className="pill pill-warn">Binary Kosong</span>
-              )}
-            </div>
-            <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-              {mod.description}
-            </div>
-            <div className="mono muted" style={{ fontSize: 11 }}>
-              {mod.binaryPath}
-            </div>
+        <section className="panel">
+          <div className="panel-header">
+            <h3 className="panel-title">Server Module Catalog</h3>
+            <span className="mono subtle tabular">{state?.modules.length ?? 0}</span>
           </div>
-        ))}
+
+          {!state || state.modules.length === 0 ? (
+            <div className="empty-state">No modules found.</div>
+          ) : (
+            <div className="row-list">
+              {state.modules.map((mod) => (
+                <div className="row-item" key={mod.id}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span style={{ fontWeight: 600 }}>{mod.name}</span>
+                      {mod.comingSoon ? (
+                        <span className="pill pill-muted">Not Installed</span>
+                      ) : mod.installed ? (
+                        <span className="pill pill-ok">Installed</span>
+                      ) : (
+                        <span className="pill pill-warn">Missing Binary</span>
+                      )}
+                    </div>
+                    <div className="subtle" style={{ fontSize: 12, marginTop: 2 }}>
+                      {mod.description}
+                    </div>
+                    <div
+                      className="mono subtle truncate"
+                      style={{ fontSize: 11, marginTop: 2 }}
+                      title={mod.binaryPath}
+                    >
+                      {mod.binaryPath}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

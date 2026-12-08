@@ -120,6 +120,8 @@ export namespace drivers {
 	    running: boolean;
 	    port: number;
 	    pids: number[];
+	    version: string;
+	    memoryMB: number;
 	    lastError?: string;
 	
 	    static createFrom(source: any = {}) {
@@ -134,6 +136,8 @@ export namespace drivers {
 	        this.running = source["running"];
 	        this.port = source["port"];
 	        this.pids = source["pids"];
+	        this.version = source["version"];
+	        this.memoryMB = source["memoryMB"];
 	        this.lastError = source["lastError"];
 	    }
 	}

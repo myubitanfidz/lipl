@@ -10,6 +10,9 @@ import (
     "sync"
     "testing"
     "time"
+    "unsafe"
+
+    "golang.org/x/sys/windows"
 )
 
 func TestPIDStorePersistenceAndConditionalDelete(t *testing.T) {
@@ -311,5 +314,45 @@ func TestProcessManagerConcurrentStartSameID(t *testing.T) {
     }
     if succeeded != 1 {
         t.Fatalf("seharusnya tepat 1 panggilan Start paralel berhasil, dapat %d (errs=%v)", succeeded, errs)
+    }
+}
+
+func TestGetProcessWorkingSetMBAndNoHandleLeak(t *testing.T) {
+    if got := GetProcessWorkingSetMB(0); got != 0 {
+        t.Fatalf("PID 0 seharusnya mengembalikan 0, dapat %v", got)
+    }
+    if got := GetProcessWorkingSetMB(-1); got != 0 {
+        t.Fatalf("PID negatif seharusnya mengembalikan 0, dapat %v", got)
+    }
+    if got := GetProcessWorkingSetMB(99999999); got != 0 {
+        t.Fatalf("PID mati/tidak ada seharusnya mengembalikan 0, dapat %v", got)
+    }
+
+    selfPID := os.Getpid()
+    mb := GetProcessWorkingSetMB(selfPID)
+    if mb <= 0 {
+        t.Fatalf("GetProcessWorkingSetMB(os.Getpid()) seharusnya > 0, dapat %v", mb)
+    }
+
+    procGetHandleCount := kernel32MemDLL.NewProc("GetProcessHandleCount")
+    curProc := windows.CurrentProcess()
+
+    var before uint32
+    if r, _, _ := procGetHandleCount.Call(uintptr(curProc), uintptr(unsafe.Pointer(&before))); r == 0 {
+        t.Fatalf("GetProcessHandleCount gagal membaca baseline")
+    }
+
+    for i := 0; i < 200; i++ {
+        if v := GetProcessWorkingSetMB(selfPID); v <= 0 {
+            t.Fatalf("iterasi %d mengembalikan <= 0: %v", i, v)
+        }
+    }
+
+    var after uint32
+    if r, _, _ := procGetHandleCount.Call(uintptr(curProc), uintptr(unsafe.Pointer(&after))); r == 0 {
+        t.Fatalf("GetProcessHandleCount gagal membaca after")
+    }
+    if after > before+5 {
+        t.Fatalf("terdeteksi indikasi kebocoran handle Win32: before=%d after=%d", before, after)
     }
 }

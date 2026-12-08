@@ -1,16 +1,98 @@
-import { useState } from "react";
-import { formatError, liplApi } from "../lib/wailsBridge";
-import type { DashboardState, SetupReport } from "../types/lipl";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
+import type {
+  DashboardState,
+  NavPage,
+  Project,
+  SSLStatus,
+  ServiceStatus,
+  SetupReport,
+  ShareStatus,
+} from "../types/lipl";
 
 interface HomeViewProps {
   dashboard: DashboardState | null;
   onRefresh: () => Promise<void>;
   onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
+  onNavigate?: (page: NavPage) => void;
 }
 
-export function HomeView({ dashboard, onRefresh, onNotify }: HomeViewProps) {
+const SERVICE_LABELS: Record<string, string> = {
+  nginx: "Nginx",
+  php: "PHP",
+  mysql: "MySQL",
+};
+
+function getServiceLabel(svc: ServiceStatus): string {
+  return SERVICE_LABELS[svc.id] ?? svc.name;
+}
+
+function getPidSummary(pids: number[]): string {
+  return pids.length > 0 ? `PID ${pids.join(", ")}` : "PID —";
+}
+
+export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeViewProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [setupReport, setSetupReport] = useState<SetupReport | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [sslStatus, setSslStatus] = useState<SSLStatus | null>(null);
+  const [shareStatus, setShareStatus] = useState<ShareStatus | null>(null);
+  const lastShareJsonRef = useRef("");
+
+  const applyShareStatus = useCallback((next: ShareStatus | null | undefined) => {
+    if (!next) return;
+    const serialized = JSON.stringify(next);
+    if (serialized === lastShareJsonRef.current) return;
+    lastShareJsonRef.current = serialized;
+    setShareStatus(next);
+  }, []);
+
+  const loadTelemetry = useCallback(async () => {
+    const [projectsRes, sslRes, shareRes] = await Promise.allSettled([
+      liplApi.ListProjects(),
+      liplApi.GetSSLStatus(),
+      liplApi.GetShareStatus(),
+    ]);
+    if (projectsRes.status === "fulfilled") {
+      setProjects(projectsRes.value);
+    }
+    if (sslRes.status === "fulfilled") {
+      setSslStatus(sslRes.value);
+    }
+    if (shareRes.status === "fulfilled") {
+      applyShareStatus(shareRes.value);
+    }
+  }, [applyShareStatus]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const [projectsRes, sslRes, shareRes] = await Promise.allSettled([
+        liplApi.ListProjects(),
+        liplApi.GetSSLStatus(),
+        liplApi.GetShareStatus(),
+      ]);
+      if (!active) return;
+      if (projectsRes.status === "fulfilled") {
+        setProjects(projectsRes.value);
+      }
+      if (sslRes.status === "fulfilled") {
+        setSslStatus(sslRes.value);
+      }
+      if (shareRes.status === "fulfilled") {
+        applyShareStatus(shareRes.value);
+      }
+    })();
+
+    const unsub = subscribeWailsEvent<ShareStatus>("share:updated", (payload) => {
+      applyShareStatus(payload);
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [applyShareStatus]);
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     setBusyKey(key);
@@ -37,193 +119,424 @@ export function HomeView({ dashboard, onRefresh, onNotify }: HomeViewProps) {
       onNotify(res.success ? "ok" : "warn", res.message);
     });
 
+  const handleOpenAdminer = () =>
+    runAction("adminer", async () => {
+      const res = await liplApi.OpenAdminer();
+      if (res.message) {
+        onNotify(res.success ? "ok" : "warn", res.message);
+      }
+    });
+
   const handleSetup = () =>
     runAction("setup", async () => {
       const report = await liplApi.RunFirstTimeSetup();
       setSetupReport(report);
+      await loadTelemetry();
       if (report.ready) {
-        onNotify("ok", "First-Run Setup selesai. Semua layanan inti siap dijalankan.");
+        onNotify("ok", "First-run setup complete. Core services are ready.");
       } else {
         onNotify(
           "warn",
-          `Setup selesai dengan binary belum terpasang: ${report.missingBinaries.join(", ")}`
+          `Setup finished with missing binaries: ${report.missingBinaries.join(", ")}`
         );
       }
     });
 
+  const handleToggleShare = (project: Project, isSharing: boolean) =>
+    runAction(`share-${project.id}`, async () => {
+      if (isSharing) {
+        await liplApi.StopProjectShare(project.id);
+        onNotify("ok", `Stopped tunnel for ${project.domain}`);
+      } else {
+        const tunnel = await liplApi.StartProjectShare(project.id);
+        onNotify("ok", `Sharing ${project.domain} at ${tunnel.publicUrl}`);
+      }
+      const nextShare = await liplApi.GetShareStatus();
+      applyShareStatus(nextShare);
+    });
+
   const services = dashboard?.services ?? [];
+  const totalServices = services.length;
+  const runningCount = services.filter((s) => s.running).length;
+  const ports = dashboard?.config.ports;
+  const visibleProjects = projects.slice(0, 6);
+
+  let statusPillClass = "pill-err";
+  let statusDotClass = "dot-err";
+  let statusLabel = "All services stopped";
+
+  if (!dashboard) {
+    statusPillClass = "pill-muted";
+    statusDotClass = "dot-muted";
+    statusLabel = "Checking...";
+  } else if (!dashboard.ready) {
+    statusPillClass = "pill-warn";
+    statusDotClass = "dot-warn";
+    statusLabel = `Missing binaries (${dashboard.missingBinaries.length})`;
+  } else if (runningCount === totalServices && totalServices > 0) {
+    statusPillClass = "pill-ok";
+    statusDotClass = "dot-ok";
+    statusLabel = "All services operational";
+  } else if (runningCount > 0) {
+    statusPillClass = "pill-warn";
+    statusDotClass = "dot-warn";
+    statusLabel = `${runningCount}/${totalServices} services running`;
+  }
+
+  let sslDotClass = "dot-muted";
+  let sslLabel = "Pending";
+  if (sslStatus) {
+    if (sslStatus.rootTrusted) {
+      sslDotClass = "dot-ok";
+      sslLabel = "Trusted";
+    } else if (sslStatus.rootExists) {
+      sslDotClass = "dot-warn";
+      sslLabel = "Untrusted";
+    }
+  }
+
+  const helperAvailable = Boolean(dashboard?.helperAvailable);
+  const tunnelSummary = shareStatus?.installed
+    ? shareStatus.activeCount > 0
+      ? `${shareStatus.activeCount} active (HTTP/2)`
+      : "Ready"
+    : "Not installed";
 
   return (
-    <div>
+    <div className="page">
       <div className="page-header">
         <div>
-          <h2 className="page-title">Beranda</h2>
-          <p className="page-desc">
-            Kendali utama layanan lokal Nginx, PHP FastCGI Pool, dan MySQL.
-          </p>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h2 className="page-title">Local Stack</h2>
+            <span className={`pill pill-round ${statusPillClass}`}>
+              <span className={`dot ${statusDotClass}`} />
+              {statusLabel}
+            </span>
+          </div>
         </div>
 
         <div className="btn-row">
+          {runningCount > 0 ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busyKey !== null}
+              onClick={handleStopAll}
+            >
+              {busyKey === "stop-all" ? "Stopping..." : "Stop All"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busyKey !== null}
+              onClick={handleStartAll}
+            >
+              {busyKey === "start-all" ? "Starting..." : "Start All"}
+            </button>
+          )}
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-ghost"
             disabled={busyKey !== null}
-            onClick={handleStartAll}
+            onClick={handleOpenAdminer}
           >
-            {busyKey === "start-all" ? "Menyalakan..." : "Start All"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger"
-            disabled={busyKey !== null}
-            onClick={handleStopAll}
-          >
-            {busyKey === "stop-all" ? "Menghentikan..." : "Stop All"}
+            {busyKey === "adminer" ? "Opening..." : "Open db.test"}
           </button>
         </div>
       </div>
 
       {dashboard && !dashboard.ready && (
-        <div className="banner banner-warn">
-          <strong>Binary server belum lengkap:</strong>{" "}
-          <span className="mono">{dashboard.missingBinaries.join(", ")}</span>. Letakkan paket
-          binary ke folder <span className="mono">{dashboard.runtimeRoot}\bin</span> lalu jalankan
-          Setup Awal.
-        </div>
-      )}
-
-      <div className="card-grid">
-        {services.map((svc) => (
-          <div className="card" key={svc.id}>
-            <div className="card-top">
-              <h3 className="card-title">{svc.name}</h3>
-              {!svc.installed ? (
-                <span className="pill pill-warn">Belum Terpasang</span>
-              ) : svc.running ? (
-                <span className="pill pill-ok">Berjalan</span>
-              ) : (
-                <span className="pill pill-muted">Berhenti</span>
-              )}
-            </div>
-
-            <div className="muted" style={{ marginBottom: 12 }}>
-              <div>
-                Port: <span className="mono">{svc.port}</span>
-              </div>
-              <div>
-                PID:{" "}
-                <span className="mono">
-                  {svc.pids.length > 0 ? svc.pids.join(", ") : "-"}
-                </span>
-              </div>
-              {svc.lastError && (
-                <div style={{ color: "#fca5a5", marginTop: 4 }}>{svc.lastError}</div>
-              )}
-            </div>
-
-            <div className="btn-row">
-              {svc.running ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger"
-                    disabled={busyKey !== null}
-                    onClick={() =>
-                      runAction(`stop-${svc.id}`, async () => {
-                        await liplApi.StopService(svc.id);
-                        onNotify("ok", `${svc.name} dihentikan.`);
-                      })
-                    }
-                  >
-                    Stop
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={busyKey !== null}
-                    onClick={() =>
-                      runAction(`reload-${svc.id}`, async () => {
-                        await liplApi.ReloadService(svc.id);
-                        onNotify("ok", `${svc.name} dimuat ulang.`);
-                      })
-                    }
-                  >
-                    Reload
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-success"
-                  disabled={busyKey !== null || !svc.installed}
-                  onClick={() =>
-                    runAction(`start-${svc.id}`, async () => {
-                      await liplApi.StartService(svc.id);
-                      onNotify("ok", `${svc.name} aktif di port ${svc.port}.`);
-                    })
-                  }
-                >
-                  Start
-                </button>
-              )}
-            </div>
+        <div className="notice notice-warn">
+          <div>
+            <strong>Missing server binaries:</strong>{" "}
+            <span className="mono">{dashboard.missingBinaries.join(", ")}</span>
           </div>
-        ))}
-      </div>
-
-      <div className="card">
-        <div className="card-top">
-          <h3 className="card-title">Utilitas Cepat</h3>
-          <span className="mono muted">{dashboard?.runtimeRoot || ""}</span>
-        </div>
-        <div className="btn-row">
           <button
             type="button"
-            className="btn"
+            className="btn btn-sm btn-primary"
             disabled={busyKey !== null}
             onClick={handleSetup}
           >
-            {busyKey === "setup" ? "Menyiapkan..." : "Jalankan Setup Awal Otomatis"}
+            {busyKey === "setup" ? "Running..." : "Run Setup"}
+          </button>
+        </div>
+      )}
+
+      <section className="panel">
+        <div className="panel-header">
+          <h3 className="panel-title">Running Services</h3>
+          <span className="mono muted">
+            {runningCount}/{totalServices} active
+          </span>
+        </div>
+
+        {services.map((svc) => {
+          const dotClass = svc.running
+            ? "dot-ok"
+            : !svc.installed
+              ? "dot-warn"
+              : "dot-err";
+          const versionText =
+            svc.id === "php"
+              ? dashboard?.config.activePhpVersion || (svc.version ? `php-${svc.version}` : "unassigned")
+              : svc.version
+                ? `v${svc.version}`
+                : svc.installed
+                  ? "binary ok"
+                  : "missing";
+          const pidSummary = getPidSummary(svc.pids);
+          const ramText =
+            svc.running && svc.memoryMB > 0 ? `${svc.memoryMB.toFixed(1)} MB` : "-";
+
+          return (
+            <div className="service-row" key={svc.id}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+                <span className={`dot ${dotClass}`} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                    <strong>{getServiceLabel(svc)}</strong>
+                    <span className="service-ver mono">{versionText}</span>
+                  </div>
+                  <div className="service-meta mono" style={{ fontVariantNumeric: "tabular-nums" }}>
+                    <span>:{svc.port}</span>
+                    {svc.id === "nginx" && <span>SSL :{ports?.https ?? 443}</span>}
+                    {svc.id === "php" && (
+                      <span>{dashboard?.config.phpPoolWorkers ?? 0} workers</span>
+                    )}
+                    <span>{pidSummary}</span>
+                    <span>RAM {ramText}</span>
+                  </div>
+                  {svc.lastError && <div className="service-err">{svc.lastError}</div>}
+                </div>
+              </div>
+
+              <div className="btn-row">
+                {svc.running ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      disabled={busyKey !== null}
+                      onClick={() =>
+                        runAction(`reload-${svc.id}`, async () => {
+                          await liplApi.ReloadService(svc.id);
+                          onNotify("ok", `${getServiceLabel(svc)} restarted.`);
+                        })
+                      }
+                    >
+                      {busyKey === `reload-${svc.id}` ? "Restarting..." : "Restart"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-ghost"
+                      disabled={busyKey !== null}
+                      onClick={() =>
+                        runAction(`stop-${svc.id}`, async () => {
+                          await liplApi.StopService(svc.id);
+                          onNotify("ok", `${getServiceLabel(svc)} stopped.`);
+                        })
+                      }
+                    >
+                      {busyKey === `stop-${svc.id}` ? "Stopping..." : "Stop"}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-success"
+                    disabled={busyKey !== null || !svc.installed}
+                    onClick={() =>
+                      runAction(`start-${svc.id}`, async () => {
+                        await liplApi.StartService(svc.id);
+                        onNotify("ok", `${getServiceLabel(svc)} started on :${svc.port}.`);
+                      })
+                    }
+                  >
+                    {busyKey === `start-${svc.id}` ? "Starting..." : "Start"}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </section>
+
+      <div className="split-65-35">
+        <section className="panel">
+          <div className="panel-header">
+            <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+              <h3 className="panel-title">Active Projects</h3>
+              <span className="mono muted">{projects.length}</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
+              onClick={() => onNavigate?.("projects")}
+            >
+              Manage all
+            </button>
+          </div>
+
+          {projects.length === 0 ? (
+            <div className="empty-state">No projects configured yet.</div>
+          ) : (
+            <div className="row-list">
+              {visibleProjects.map((project) => {
+                const activeTunnel = shareStatus?.tunnels.find(
+                  (t) => t.projectId === project.id && t.running
+                );
+                const shareBusy = busyKey === `share-${project.id}`;
+                const protocol = project.sslEnabled ? "https://" : "http://";
+
+                return (
+                  <div className="row-item" key={project.id}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="mono">{`${protocol}${project.domain}`}</div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+                        <span className="pill pill-muted">{project.framework || "PHP"}</span>
+                        <span className={`pill ${project.sslEnabled ? "pill-ok" : "pill-muted"}`}>
+                          {project.sslEnabled ? "HTTPS" : "HTTP"}
+                        </span>
+                        {activeTunnel && <span className="pill pill-ok">HTTP/2</span>}
+                      </div>
+                    </div>
+
+                    <div className="btn-row">
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${activeTunnel ? "btn-danger-ghost" : "btn-ghost"}`}
+                        disabled={
+                          busyKey !== null || (!activeTunnel && !shareStatus?.installed)
+                        }
+                        onClick={() => handleToggleShare(project, Boolean(activeTunnel))}
+                      >
+                        {shareBusy
+                          ? activeTunnel
+                            ? "Stopping..."
+                            : "Sharing..."
+                          : activeTunnel
+                            ? "Stop"
+                            : "Share"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost"
+                        disabled={busyKey !== null}
+                        onClick={() =>
+                          liplApi
+                            .OpenProjectInBrowser(project.domain)
+                            .catch((err) => onNotify("err", formatError(err)))
+                        }
+                      >
+                        Open
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {projects.length > 6 && (
+            <div className="panel-footer">
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => onNavigate?.("projects")}
+              >
+                +{projects.length - 6} more
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-header">
+            <h3 className="panel-title">System Health</h3>
+            <button
+              type="button"
+              className="btn btn-xs btn-ghost"
+              onClick={() => onNavigate?.("logs")}
+            >
+              Logs &amp; Ports
+            </button>
+          </div>
+
+          <div className="kv-list">
+            <div className="kv-row">
+              <span>Auto-SSL CA</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span className={`dot ${sslDotClass}`} />
+                {sslLabel}
+              </span>
+            </div>
+            <div className="kv-row">
+              <span>Hosts Helper</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span className={`dot ${helperAvailable ? "dot-ok" : "dot-warn"}`} />
+                {helperAvailable ? "Available" : "Missing"}
+              </span>
+            </div>
+            <div className="kv-row">
+              <span>Tunnel</span>
+              <span>{tunnelSummary}</span>
+            </div>
+            <div className="kv-row">
+              <span>Ports</span>
+              <span className="mono">
+                {ports
+                  ? `${ports.http} / ${ports.https} / ${ports.mysql} (PHP ${ports.phpCgiBase})`
+                  : "—"}
+              </span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer className="util-strip">
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            disabled={busyKey !== null}
+            onClick={handleSetup}
+          >
+            {busyKey === "setup" ? "Setting up..." : "First-Run Setup"}
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn btn-sm btn-ghost"
             onClick={() =>
               liplApi.OpenTerminal().catch((err) => onNotify("err", formatError(err)))
             }
           >
-            Buka Terminal (PATH PHP & MySQL)
+            Open Terminal
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn btn-sm btn-ghost"
             onClick={() =>
               liplApi.OpenRuntimeFolder().catch((err) => onNotify("err", formatError(err)))
             }
           >
-            Buka Folder Runtime
+            Open Runtime Folder
           </button>
         </div>
 
+        <span className="mono subtle">{dashboard?.runtimeRoot || ""}</span>
+
         {setupReport && (
-          <div style={{ marginTop: 14 }}>
+          <div className="kv-list" style={{ width: "100%" }}>
             {setupReport.steps.map((step) => (
-              <div
-                key={step.key}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  padding: "6px 0",
-                  borderTop: "1px solid var(--border)",
-                }}
-              >
+              <div className="kv-row" key={step.key}>
                 <span>{step.title}</span>
                 <span className="muted">{step.message}</span>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </footer>
     </div>
   );
 }

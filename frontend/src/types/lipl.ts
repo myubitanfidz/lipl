@@ -57,6 +57,8 @@ export interface ServiceStatus {
   running: boolean;
   port: number;
   pids: number[];
+  version: string;
+  memoryMB: number;
   lastError?: string;
 }
 

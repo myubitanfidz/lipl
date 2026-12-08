@@ -22,13 +22,15 @@ const (
 
 // ServiceStatus merangkum kondisi terkini sebuah layanan server untuk UI Wails.
 type ServiceStatus struct {
-    ID        string `json:"id"`
-    Name      string `json:"name"`
-    Installed bool   `json:"installed"`
-    Running   bool   `json:"running"`
-    Port      int    `json:"port"`
-    PIDs      []int  `json:"pids"`
-    LastError string `json:"lastError,omitempty"`
+    ID        string  `json:"id"`
+    Name      string  `json:"name"`
+    Installed bool    `json:"installed"`
+    Running   bool    `json:"running"`
+    Port      int     `json:"port"`
+    PIDs      []int   `json:"pids"`
+    Version   string  `json:"version"`
+    MemoryMB  float64 `json:"memoryMB"`
+    LastError string  `json:"lastError,omitempty"`
 }
 
 // ServiceDriver adalah kontrak seragam untuk setiap layanan (Nginx, PHP, MySQL,

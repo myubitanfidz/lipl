@@ -461,6 +461,17 @@ func (a *App) InstallBinaryZip(zipPath string, activateAfterInstall bool) (insta
         return installer.InstallResult{}, installErr
     }
 
+    if a.versionCache != nil {
+        switch info.Kind {
+        case installer.KindNginx:
+            a.versionCache.Invalidate(paths.NginxBinary())
+            a.warmBinaryVersionsAsync(paths, true, false)
+        case installer.KindMySQL:
+            a.versionCache.Invalidate(paths.MySQLBinary())
+            a.warmBinaryVersionsAsync(paths, false, true)
+        }
+    }
+
     if info.Kind == installer.KindPHP {
         shouldActivate := activateAfterInstall || cfg.ActivePHPVersion == ""
         if shouldActivate {

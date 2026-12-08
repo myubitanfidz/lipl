@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
+import { ToastHost, type ToastHostHandle, type ToastTone } from "./components/ToastHost";
 import { formatError, liplApi, subscribeWailsEvent } from "./lib/wailsBridge";
 import type { DashboardState, NavPage } from "./types/lipl";
 import { DatabaseView } from "./views/DatabaseView";
 import { HomeView } from "./views/HomeView";
 import { LogsPortsView } from "./views/LogsPortsView";
-import { ModulesView } from "./views/ModulesView";
 import { ProjectsView } from "./views/ProjectsView";
 import { SettingsView } from "./views/SettingsView";
 
-interface ToastState {
-  tone: "ok" | "warn" | "err";
-  message: string;
-}
-
 interface TrayNoticeEvent {
-  tone?: "ok" | "warn" | "err";
+  tone?: ToastTone;
   message?: string;
 }
 
@@ -29,25 +24,21 @@ export default function App() {
   const [droppedPaths, setDroppedPaths] = useState<string[]>([]);
   const [droppedSQLPath, setDroppedSQLPath] = useState<string | null>(null);
   const [droppedZipPath, setDroppedZipPath] = useState<string | null>(null);
-  const [toast, setToast] = useState<ToastState | null>(null);
+  const [coldStartMs, setColdStartMs] = useState<number | null>(null);
   const [windowVisible, setWindowVisible] = useState(true);
   const [docHidden, setDocHidden] = useState(() =>
     typeof document !== "undefined" ? document.hidden : false
   );
+  const toastRef = useRef<ToastHostHandle | null>(null);
+  const coldStartRecordedRef = useRef(false);
   const dashboardInFlightRef = useRef(false);
   const lastDashboardJsonRef = useRef("");
 
   const isWindowActive = windowVisible && !docHidden;
 
-  const notify = useCallback((tone: "ok" | "warn" | "err", message: string) => {
-    setToast({ tone, message });
+  const notify = useCallback((tone: ToastTone, message: string) => {
+    toastRef.current?.show(tone, message);
   }, []);
-
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 5000);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
 
   useEffect(() => {
     const onVisChange = () => setDocHidden(document.hidden);
@@ -71,6 +62,10 @@ export default function App() {
       dashboardInFlightRef.current = true;
       try {
         const state = await liplApi.GetDashboardState();
+        if (!coldStartRecordedRef.current) {
+          coldStartRecordedRef.current = true;
+          setColdStartMs(Math.max(1, Math.round(performance.now())));
+        }
         const serialized = JSON.stringify(state);
         if (serialized !== lastDashboardJsonRef.current) {
           lastDashboardJsonRef.current = serialized;
@@ -108,7 +103,7 @@ export default function App() {
       const firstPath = paths[0];
       const lower = firstPath.toLowerCase();
       if (lower.endsWith(".zip")) {
-        setPage("modules");
+        setPage("settings");
         setDroppedZipPath(firstPath);
         return;
       }
@@ -171,6 +166,7 @@ export default function App() {
         activePage={page}
         onSelect={setPage}
         dashboard={dashboard}
+        coldStartMs={coldStartMs}
         onToggleMinimizeToTray={handleToggleMinimizeToTray}
         onQuitApp={handleQuitApp}
       />
@@ -182,6 +178,7 @@ export default function App() {
               dashboard={dashboard}
               onRefresh={refreshDashboard}
               onNotify={notify}
+              onNavigate={setPage}
             />
           )}
           {page === "projects" && (
@@ -201,18 +198,12 @@ export default function App() {
               onNotify={notify}
             />
           )}
-          {page === "modules" && (
-            <ModulesView
-              droppedZipPath={droppedZipPath}
-              onConsumeZipDrop={consumeZipDrop}
-              onRefreshDashboard={refreshDashboard}
-              onNotify={notify}
-            />
-          )}
           {page === "logs" && <LogsPortsView onNotify={notify} windowVisible={isWindowActive} />}
-          {page === "settings" && (
+          {(page === "settings" || page === "modules") && (
             <SettingsView
               runtimeRoot={dashboard?.runtimeRoot ?? ""}
+              droppedZipPath={droppedZipPath}
+              onConsumeZipDrop={consumeZipDrop}
               onRefreshDashboard={refreshDashboard}
               onNotify={notify}
             />
@@ -220,11 +211,7 @@ export default function App() {
         </div>
       </main>
 
-      {toast && (
-        <div className={`toast toast-${toast.tone}`} role="status">
-          {toast.message}
-        </div>
-      )}
+      <ToastHost ref={toastRef} />
     </div>
   );
 }

@@ -3,6 +3,7 @@
 package drivers
 
 import (
+    "context"
     "os"
     "path/filepath"
     "strings"
@@ -469,5 +470,67 @@ func TestPHPDriverStartStopReloadNoOrphanWorkers(t *testing.T) {
         if len(remaining) != 0 {
             t.Fatalf("siklus %d pids.json masih menyisakan entri setelah Stop(): %+v", cycle, remaining)
         }
+    }
+}
+
+func TestBinaryVersionCacheResolvesOncePerPathAndInvalidates(t *testing.T) {
+    tmpDir := t.TempDir()
+    nginxBin := filepath.Join(tmpDir, "nginx.exe")
+    mysqlBin := filepath.Join(tmpDir, "mysqld.exe")
+    if err := os.WriteFile(nginxBin, []byte("stub-nginx"), 0o644); err != nil {
+        t.Fatalf("gagal membuat stub nginx: %v", err)
+    }
+    if err := os.WriteFile(mysqlBin, []byte("stub-mysql"), 0o644); err != nil {
+        t.Fatalf("gagal membuat stub mysql: %v", err)
+    }
+
+    var calls atomic.Int32
+    cache := NewBinaryVersionCache()
+    cache.probeFn = func(_ context.Context, binaryPath string, _ ...string) (string, error) {
+        calls.Add(1)
+        if strings.HasSuffix(binaryPath, "nginx.exe") {
+            return "nginx version: nginx/1.30.8", nil
+        }
+        return "C:\\runtime\\bin\\mysql\\bin\\mysqld.exe  Ver 8.4.13 for Win64 on x86_64 (MySQL Community Server - GPL)", nil
+    }
+
+    if got := cache.Resolve(nginxBin, "-v"); got != "1.30.8" {
+        t.Fatalf("versi nginx tidak sesuai: dapat %q, harap 1.30.8", got)
+    }
+    if got := cache.Resolve(nginxBin, "-v"); got != "1.30.8" {
+        t.Fatalf("versi nginx kedua tidak sesuai: %q", got)
+    }
+    if v, ok := cache.Lookup(nginxBin); !ok || v != "1.30.8" {
+        t.Fatalf("Lookup nginx seharusnya cache-hit 1.30.8, dapat %q (%v)", v, ok)
+    }
+    if calls.Load() != 1 {
+        t.Fatalf("probeFn seharusnya dipanggil tepat 1 kali untuk path sama, dapat %d", calls.Load())
+    }
+
+    if got := cache.Resolve(mysqlBin, "--version"); got != "8.4.13" {
+        t.Fatalf("versi mysql tidak sesuai: dapat %q, harap 8.4.13", got)
+    }
+    if got := cache.Resolve(mysqlBin, "--version"); got != "8.4.13" {
+        t.Fatalf("versi mysql kedua tidak sesuai: %q", got)
+    }
+    if calls.Load() != 2 {
+        t.Fatalf("probeFn seharusnya total 2 kali (1 nginx + 1 mysql), dapat %d", calls.Load())
+    }
+
+    // Perubahan ukuran/modtime binary harus otomatis memicu ekstraksi ulang.
+    if err := os.WriteFile(nginxBin, []byte("stub-nginx-updated-binary"), 0o644); err != nil {
+        t.Fatalf("gagal memperbarui stub nginx: %v", err)
+    }
+    if _, ok := cache.Lookup(nginxBin); ok {
+        t.Fatalf("Lookup seharusnya miss setelah file binary berubah")
+    }
+    _ = cache.Resolve(nginxBin, "-v")
+    if calls.Load() != 3 {
+        t.Fatalf("probeFn seharusnya dipanggil ulang setelah file berubah, dapat %d", calls.Load())
+    }
+
+    cache.Reset()
+    if _, ok := cache.Lookup(mysqlBin); ok {
+        t.Fatalf("Lookup seharusnya kosong sesudah Reset()")
     }
 }
