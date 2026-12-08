@@ -517,57 +517,122 @@ export function ProjectsView({
               const sharingThis = busyKey === `share-${project.id}`;
 
               return (
-                <div className="row-item" key={project.id}>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 12,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 10,
-                        minWidth: 0,
-                        flex: "1 1 280px",
-                      }}
-                    >
-                      <span className="mono" style={{ fontWeight: 600, flexShrink: 0 }}>
-                        {project.sslEnabled ? "https://" : "http://"}
-                        {project.domain}
-                      </span>
-                      <span className="mono muted truncate" title={project.rootPath}>
-                        {project.rootPath}
-                      </span>
-                    </div>
-
-                    <div className="btn-row" style={{ flexShrink: 0 }}>
-                      {activeTunnel && (
-                        <span className="pill pill-ok">
-                          <span className="dot dot-ok" />
-                          Tunnel active (HTTP/2)
+                <div className="row-item project-item" key={project.id}>
+                  <div className="project-item-header">
+                    <div className="project-item-info">
+                      <div className="project-item-title-row">
+                        <span
+                          className="mono scrollable-mono"
+                          style={{ fontWeight: 600 }}
+                          title={`${project.sslEnabled ? "https://" : "http://"}${project.domain}`}
+                        >
+                          {project.sslEnabled ? "https://" : "http://"}
+                          {project.domain}
                         </span>
-                      )}
-                      <span className={`pill ${project.sslEnabled ? "pill-ok" : "pill-muted"}`}>
-                        {project.sslEnabled ? "HTTPS" : "HTTP"}
-                      </span>
-                      <span className="pill pill-muted">{project.framework}</span>
-                    </div>
-                  </div>
+                        <span className={`pill ${project.sslEnabled ? "pill-ok" : "pill-muted"}`}>
+                          {project.sslEnabled ? "HTTPS" : "HTTP"}
+                        </span>
+                        <span className="pill pill-muted">{project.framework}</span>
+                      </div>
 
-                  <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                    Document root:{" "}
-                    <span className="mono subtle">{project.documentRoot}</span>
+                      <div
+                        className="mono muted scrollable-mono"
+                        style={{ fontSize: 12 }}
+                        title={project.rootPath}
+                      >
+                        {project.rootPath}
+                      </div>
+
+                      <div className="project-path-row muted">
+                        <span style={{ flexShrink: 0 }}>Document root:</span>
+                        <span
+                          className="mono subtle scrollable-mono"
+                          title={project.documentRoot}
+                        >
+                          {project.documentRoot}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="btn-row project-item-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() =>
+                          liplApi
+                            .OpenProjectInBrowser(project.domain)
+                            .catch((err) => onNotify("err", formatError(err)))
+                        }
+                      >
+                        Open
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${activeTunnel ? "btn-danger-ghost" : "btn-success"}`}
+                        disabled={isBusy || (!activeTunnel && !shareStatus?.installed)}
+                        onClick={() => handleToggleShare(project)}
+                      >
+                        {sharingThis
+                          ? activeTunnel
+                            ? "Stopping..."
+                            : "Starting..."
+                          : activeTunnel
+                            ? "Stop Share"
+                            : "Share"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        disabled={isBusy}
+                        onClick={() => handleToggleSSL(project)}
+                      >
+                        {project.sslEnabled ? "Disable HTTPS" : "Enable HTTPS"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() =>
+                          liplApi
+                            .OpenFolderInExplorer(project.rootPath)
+                            .catch((err) => onNotify("err", formatError(err)))
+                        }
+                      >
+                        Folder
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        disabled={isBusy}
+                        onClick={() => handleRelocate(project)}
+                      >
+                        Relocate
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-ghost"
+                        disabled={isBusy}
+                        onClick={() => handleRemove(project)}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </div>
 
                   {activeTunnel && (
-                    <div className="tunnel-bar">
-                      <span className="mono truncate">{activeTunnel.publicUrl}</span>
-                      <div className="btn-row">
+                    <div className="tunnel-box">
+                      <div className="tunnel-meta">
+                        <span className="pill pill-ok" style={{ flexShrink: 0 }}>
+                          <span className="dot dot-ok" />
+                          Tunnel active (HTTP/2)
+                        </span>
+                        <span
+                          className="mono tunnel-url scrollable-mono"
+                          title={activeTunnel.publicUrl}
+                        >
+                          {activeTunnel.publicUrl}
+                        </span>
+                      </div>
+                      <div className="btn-row tunnel-actions">
                         <button
                           type="button"
                           className="btn btn-xs btn-ghost"
@@ -589,69 +654,6 @@ export function ProjectsView({
                       </div>
                     </div>
                   )}
-
-                  <div className="btn-row" style={{ marginTop: 10 }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={() =>
-                        liplApi
-                          .OpenProjectInBrowser(project.domain)
-                          .catch((err) => onNotify("err", formatError(err)))
-                      }
-                    >
-                      Open
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${activeTunnel ? "btn-danger-ghost" : "btn-success"}`}
-                      disabled={isBusy || (!activeTunnel && !shareStatus?.installed)}
-                      onClick={() => handleToggleShare(project)}
-                    >
-                      {sharingThis
-                        ? activeTunnel
-                          ? "Stopping..."
-                          : "Starting..."
-                        : activeTunnel
-                          ? "Stop Share"
-                          : "Share"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      disabled={isBusy}
-                      onClick={() => handleToggleSSL(project)}
-                    >
-                      {project.sslEnabled ? "Disable HTTPS" : "Enable HTTPS"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      onClick={() =>
-                        liplApi
-                          .OpenFolderInExplorer(project.rootPath)
-                          .catch((err) => onNotify("err", formatError(err)))
-                      }
-                    >
-                      Folder
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      disabled={isBusy}
-                      onClick={() => handleRelocate(project)}
-                    >
-                      Relocate
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger-ghost"
-                      disabled={isBusy}
-                      onClick={() => handleRemove(project)}
-                    >
-                      Remove
-                    </button>
-                  </div>
                 </div>
               );
             })}
