@@ -7,6 +7,7 @@ import (
     "net"
     "os"
     "path/filepath"
+    "sync"
     "testing"
     "time"
 )
@@ -251,5 +252,64 @@ func TestProcessManagerStartBatchAndPIDStore(t *testing.T) {
         if pm.Status(sp.ID).Running {
             t.Fatalf("proses %s seharusnya sudah berhenti", sp.ID)
         }
+    }
+}
+
+func TestInspectPortDetectsIPv6Listener(t *testing.T) {
+    listener, err := net.Listen("tcp6", "[::1]:0")
+    if err != nil {
+        t.Skipf("IPv6 loopback tidak tersedia di host ini: %v", err)
+    }
+    defer func() { _ = listener.Close() }()
+
+    port := listener.Addr().(*net.TCPAddr).Port
+    status, err := InspectPort(port)
+    if err != nil {
+        t.Fatalf("InspectPort IPv6 gagal: %v", err)
+    }
+    if !status.InUse || status.PID != os.Getpid() {
+        t.Fatalf("listener IPv6 port %d tidak terdeteksi benar: %+v", port, status)
+    }
+}
+
+func TestProcessManagerConcurrentStartSameID(t *testing.T) {
+    tmpDir := t.TempDir()
+    pm, err := NewProcessManager(filepath.Join(tmpDir, "pids.json"))
+    if err != nil {
+        t.Fatalf("gagal membuat ProcessManager: %v", err)
+    }
+    t.Cleanup(func() {
+        _ = pm.StopAll(5 * time.Second)
+    })
+
+    spec := ProcessSpec{
+        ID:         "race-proc",
+        BinaryPath: "ping.exe",
+        Args:       []string{"-n", "20", "127.0.0.1"},
+    }
+
+    const callers = 4
+    var wg sync.WaitGroup
+    errs := make([]error, callers)
+    gate := make(chan struct{})
+    wg.Add(callers)
+    for i := 0; i < callers; i++ {
+        go func(idx int) {
+            defer wg.Done()
+            <-gate
+            _, errs[idx] = pm.Start(spec)
+        }(i)
+    }
+    close(gate)
+    wg.Wait()
+
+    succeeded := 0
+    for _, e := range errs {
+        if e == nil {
+            succeeded++
+        }
+    }
+    if succeeded != 1 {
+        t.Fatalf("seharusnya tepat 1 panggilan Start paralel berhasil, dapat %d (errs=%v)", succeeded, errs)
     }
 }

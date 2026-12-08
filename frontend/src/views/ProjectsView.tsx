@@ -25,6 +25,15 @@ export function ProjectsView({
   const [dragging, setDragging] = useState(false);
   const shareInFlightRef = useRef(false);
   const wasHiddenRef = useRef(false);
+  const lastShareJsonRef = useRef("");
+
+  const applyShareStatus = useCallback((next: ShareStatus) => {
+    const serialized = JSON.stringify(next);
+    if (serialized !== lastShareJsonRef.current) {
+      lastShareJsonRef.current = serialized;
+      setShareStatus(next);
+    }
+  }, []);
 
   const loadData = useCallback(async () => {
     try {
@@ -35,11 +44,11 @@ export function ProjectsView({
       ]);
       setProjects(list);
       setSSLStatus(ssl);
-      setShareStatus(share);
+      applyShareStatus(share);
     } catch (err) {
       onNotify("err", formatError(err));
     }
-  }, [onNotify]);
+  }, [applyShareStatus, onNotify]);
 
   useEffect(() => {
     void loadData();
@@ -58,7 +67,7 @@ export function ProjectsView({
       shareInFlightRef.current = true;
       try {
         const next = await liplApi.GetShareStatus();
-        setShareStatus(next);
+        applyShareStatus(next);
       } catch {
         // Abaikan error polling latar belakang sementara.
       } finally {
@@ -75,7 +84,7 @@ export function ProjectsView({
       void pollShare();
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [windowVisible]);
+  }, [applyShareStatus, windowVisible]);
 
   const tunnelByProject = useMemo(() => {
     const map = new Map<string, TunnelInfo>();
@@ -150,7 +159,7 @@ export function ProjectsView({
     setBusyKey("download-cf");
     try {
       const next = await liplApi.DownloadCloudflared();
-      setShareStatus(next);
+      applyShareStatus(next);
       onNotify("ok", "cloudflared.exe berhasil diunduh dan siap dipakai untuk Share Publik.");
     } catch (err) {
       onNotify("err", formatError(err));
@@ -166,12 +175,12 @@ export function ProjectsView({
       if (activeTunnel) {
         await liplApi.StopProjectShare(project.id);
         const next = await liplApi.GetShareStatus();
-        setShareStatus(next);
+        applyShareStatus(next);
         onNotify("ok", `Share publik untuk ${project.domain} dihentikan.`);
       } else {
         const tunnel = await liplApi.StartProjectShare(project.id);
         const next = await liplApi.GetShareStatus();
-        setShareStatus(next);
+        applyShareStatus(next);
         onNotify("ok", `Proyek ${project.domain} aktif di ${tunnel.publicUrl}`);
       }
     } catch (err) {
@@ -186,7 +195,7 @@ export function ProjectsView({
     try {
       await liplApi.StopAllShares();
       const next = await liplApi.GetShareStatus();
-      setShareStatus(next);
+      applyShareStatus(next);
       onNotify("ok", "Seluruh Cloudflare Quick Tunnel telah dihentikan.");
     } catch (err) {
       onNotify("err", formatError(err));
@@ -256,7 +265,7 @@ export function ProjectsView({
       const res = await liplApi.RemoveProject(project.id);
       setProjects(res.projects);
       const nextShare = await liplApi.GetShareStatus();
-      setShareStatus(nextShare);
+      applyShareStatus(nextShare);
       await onRefreshDashboard();
       onNotify(
         res.warning ? "warn" : "ok",

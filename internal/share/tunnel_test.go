@@ -8,6 +8,8 @@ import (
     "os/exec"
     "path/filepath"
     "strings"
+    "sync"
+    "sync/atomic"
     "syscall"
     "testing"
     "time"
@@ -168,5 +170,58 @@ func BenchmarkManagerFindBinaryCached(b *testing.B) {
         if mgr.FindBinary() == "" {
             b.Fatal("expected cached binary path")
         }
+    }
+}
+
+func TestManagerConcurrentStartSameProjectPreventsDuplicateSpawn(t *testing.T) {
+    tmp := t.TempDir()
+    binDir := filepath.Join(tmp, "bin")
+    stubBin := filepath.Join(binDir, "cloudflared", "cloudflared.exe")
+    if err := os.MkdirAll(filepath.Dir(stubBin), 0o755); err != nil {
+        t.Fatalf("gagal membuat folder stub: %v", err)
+    }
+    if err := os.WriteFile(stubBin, []byte("MZ-stub"), 0o644); err != nil {
+        t.Fatalf("gagal menulis stub: %v", err)
+    }
+
+    mgr := NewManager(binDir, filepath.Join(tmp, "logs"))
+    mgr.startTimeout = 5 * time.Second
+    var spawns atomic.Int32
+    mgr.buildCmd = func(_ string, _ StartOptions) *exec.Cmd {
+        spawns.Add(1)
+        cmd := exec.Command("cmd.exe", "/C", "echo https://race-guard-test.trycloudflare.com && ping -n 20 127.0.0.1 >nul")
+        cmd.SysProcAttr = &syscall.SysProcAttr{
+            HideWindow:    true,
+            CreationFlags: createNoWindowFlag,
+        }
+        return cmd
+    }
+    t.Cleanup(func() {
+        _ = mgr.StopAll()
+    })
+
+    opts := StartOptions{
+        ProjectID: "proj-race",
+        Domain:    "race.test",
+        TargetURL: "http://127.0.0.1:80",
+    }
+
+    const callers = 4
+    var wg sync.WaitGroup
+    errs := make([]error, callers)
+    gate := make(chan struct{})
+    wg.Add(callers)
+    for i := 0; i < callers; i++ {
+        go func(idx int) {
+            defer wg.Done()
+            <-gate
+            _, errs[idx] = mgr.Start(context.Background(), opts)
+        }(i)
+    }
+    close(gate)
+    wg.Wait()
+
+    if got := spawns.Load(); got != 1 {
+        t.Fatalf("buildCmd seharusnya hanya dipanggil 1x untuk ProjectID sama, dapat %d (errs=%v)", got, errs)
     }
 }

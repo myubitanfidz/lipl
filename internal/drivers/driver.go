@@ -17,7 +17,7 @@ import (
 const (
     createNoWindowFlag uint32 = 0x08000000
     defaultCmdTimeout         = 10 * time.Second
-    portPollInterval          = 200 * time.Millisecond
+    portPollInterval          = 50 * time.Millisecond
 )
 
 // ServiceStatus merangkum kondisi terkini sebuah layanan server untuk UI Wails.

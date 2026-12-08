@@ -67,6 +67,7 @@ type ProcessManager struct {
     mu        sync.RWMutex
     pidStore  *PIDStore
     processes map[string]*managedProcess
+    starting  map[string]struct{}
 }
 
 // NewProcessManager membuat instance ProcessManager yang terikat ke pidStorePath.
@@ -79,6 +80,7 @@ func NewProcessManager(pidStorePath string) (*ProcessManager, error) {
     return &ProcessManager{
         pidStore:  store,
         processes: make(map[string]*managedProcess),
+        starting:  make(map[string]struct{}),
     }, nil
 }
 
@@ -103,7 +105,25 @@ func (m *ProcessManager) Start(spec ProcessSpec) (ProcessInfo, error) {
         m.mu.Unlock()
         return ProcessInfo{}, fmt.Errorf("proses %q masih berjalan dengan PID %d", spec.ID, pid)
     }
+    if _, busy := m.starting[spec.ID]; busy {
+        m.mu.Unlock()
+        return ProcessInfo{}, fmt.Errorf("proses %q sedang dalam proses dinyalakan", spec.ID)
+    }
+    if m.starting == nil {
+        m.starting = make(map[string]struct{})
+    }
+    m.starting[spec.ID] = struct{}{}
     m.mu.Unlock()
+
+    released := false
+    defer func() {
+        if released {
+            return
+        }
+        m.mu.Lock()
+        delete(m.starting, spec.ID)
+        m.mu.Unlock()
+    }()
 
     logFile, err := openLogFile(spec.LogPath)
     if err != nil {
@@ -154,6 +174,8 @@ func (m *ProcessManager) Start(spec ProcessSpec) (ProcessInfo, error) {
 
     m.mu.Lock()
     m.processes[spec.ID] = proc
+    delete(m.starting, spec.ID)
+    released = true
     m.mu.Unlock()
 
     go m.waitProcess(proc)
@@ -194,15 +216,37 @@ func (m *ProcessManager) StartBatch(specs []ProcessSpec) ([]ProcessInfo, error) 
         resolvedBinaries[i] = resolved
     }
 
-    m.mu.RLock()
+    m.mu.Lock()
     for _, spec := range specs {
         if existing, ok := m.processes[spec.ID]; ok && existing.running {
             pid := existing.pid
-            m.mu.RUnlock()
+            m.mu.Unlock()
             return nil, fmt.Errorf("proses %q masih berjalan dengan PID %d", spec.ID, pid)
         }
+        if _, busy := m.starting[spec.ID]; busy {
+            m.mu.Unlock()
+            return nil, fmt.Errorf("proses %q sedang dalam proses dinyalakan", spec.ID)
+        }
     }
-    m.mu.RUnlock()
+    if m.starting == nil {
+        m.starting = make(map[string]struct{})
+    }
+    for _, spec := range specs {
+        m.starting[spec.ID] = struct{}{}
+    }
+    m.mu.Unlock()
+
+    released := false
+    defer func() {
+        if released {
+            return
+        }
+        m.mu.Lock()
+        for _, spec := range specs {
+            delete(m.starting, spec.ID)
+        }
+        m.mu.Unlock()
+    }()
 
     procs := make([]*managedProcess, len(specs))
     records := make([]PIDRecord, len(specs))
@@ -286,6 +330,7 @@ func (m *ProcessManager) StartBatch(specs []ProcessSpec) ([]ProcessInfo, error) 
     m.mu.Lock()
     for i, proc := range procs {
         m.processes[proc.spec.ID] = proc
+        delete(m.starting, proc.spec.ID)
         infos[i] = ProcessInfo{
             ID:        proc.spec.ID,
             PID:       proc.pid,
@@ -293,6 +338,7 @@ func (m *ProcessManager) StartBatch(specs []ProcessSpec) ([]ProcessInfo, error) 
             StartedAt: proc.startedAt,
         }
     }
+    released = true
     m.mu.Unlock()
 
     for _, proc := range procs {
@@ -396,15 +442,23 @@ func (m *ProcessManager) CleanupOrphans() ([]string, error) {
     cleaned := make([]string, 0)
     var errs []error
 
+    var procs map[int]string
     for _, rec := range records {
         if m.isManagedRunning(rec.ID) {
             continue
         }
 
-        actualName, exists, err := LookupProcessName(rec.PID)
-        if err != nil {
-            errs = append(errs, fmt.Errorf("gagal memeriksa orphan %q (PID %d): %w", rec.ID, rec.PID, err))
-            continue
+        if procs == nil {
+            var err error
+            procs, err = snapshotProcessNames()
+            if err != nil {
+                return cleaned, fmt.Errorf("gagal mengambil snapshot proses untuk pembersihan orphan: %w", err)
+            }
+        }
+
+        actualName, exists := procs[rec.PID]
+        if rec.PID <= 0 {
+            exists = false
         }
 
         if exists && strings.EqualFold(actualName, rec.ExecutableName) {

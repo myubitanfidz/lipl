@@ -180,7 +180,7 @@ export default function App() {
           {page === "home" && (
             <HomeView
               dashboard={dashboard}
-              onRefresh={() => refreshDashboard()}
+              onRefresh={refreshDashboard}
               onNotify={notify}
             />
           )}
@@ -188,7 +188,7 @@ export default function App() {
             <ProjectsView
               droppedPaths={droppedPaths}
               onConsumeDrop={consumeDrop}
-              onRefreshDashboard={() => refreshDashboard()}
+              onRefreshDashboard={refreshDashboard}
               onNotify={notify}
               windowVisible={isWindowActive}
             />
@@ -197,7 +197,7 @@ export default function App() {
             <DatabaseView
               droppedSQLPath={droppedSQLPath}
               onConsumeSQLDrop={consumeSQLDrop}
-              onRefreshDashboard={() => refreshDashboard()}
+              onRefreshDashboard={refreshDashboard}
               onNotify={notify}
             />
           )}
@@ -205,7 +205,7 @@ export default function App() {
             <ModulesView
               droppedZipPath={droppedZipPath}
               onConsumeZipDrop={consumeZipDrop}
-              onRefreshDashboard={() => refreshDashboard()}
+              onRefreshDashboard={refreshDashboard}
               onNotify={notify}
             />
           )}
@@ -213,7 +213,7 @@ export default function App() {
           {page === "settings" && (
             <SettingsView
               runtimeRoot={dashboard?.runtimeRoot ?? ""}
-              onRefreshDashboard={() => refreshDashboard()}
+              onRefreshDashboard={refreshDashboard}
               onNotify={notify}
             />
           )}

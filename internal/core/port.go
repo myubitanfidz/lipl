@@ -16,6 +16,7 @@ const (
     minValidPort             = 1
     maxValidPort             = 65535
     afInet                   = 2
+    afInet6                  = 23
     tcpTableOwnerPIDListener = 3
 )
 
@@ -31,6 +32,17 @@ type mibTCPRowOwnerPID struct {
     RemoteAddr uint32
     RemotePort uint32
     OwningPID  uint32
+}
+
+type mibTCP6RowOwnerPID struct {
+    LocalAddr     [16]byte
+    LocalScopeID  uint32
+    LocalPort     uint32
+    RemoteAddr    [16]byte
+    RemoteScopeID uint32
+    RemotePort    uint32
+    State         uint32
+    OwningPID     uint32
 }
 
 type tcpListener struct {
@@ -70,9 +82,20 @@ func InspectPorts(ports []int) ([]PortStatus, error) {
     }
 
     results := make([]PortStatus, len(ports))
+    if len(ports) == 0 {
+        return results, nil
+    }
+
+    listeners, err := snapshotListeningTCP()
+    if err != nil {
+        return nil, err
+    }
+
     inUseIndices := make([]int, 0, len(ports))
+    needProcSnapshot := false
     for i, port := range ports {
-        if canBindLocalTCP(port) {
+        listener, ok := listeners[port]
+        if !ok {
             results[i] = PortStatus{
                 Port:  port,
                 InUse: false,
@@ -80,33 +103,19 @@ func InspectPorts(ports []int) ([]PortStatus, error) {
             continue
         }
         results[i] = PortStatus{
-            Port:  port,
-            InUse: true,
+            Port:      port,
+            InUse:     true,
+            PID:       listener.pid,
+            LocalAddr: listener.localAddr,
         }
         inUseIndices = append(inUseIndices, i)
+        if listener.pid > 0 {
+            needProcSnapshot = true
+        }
     }
 
     if len(inUseIndices) == 0 {
         return results, nil
-    }
-
-    listeners, err := snapshotListeningTCP()
-    if err != nil {
-        for _, idx := range inUseIndices {
-            results[idx].ProcessName = "Tidak dapat melacak proses"
-        }
-        return results, err
-    }
-
-    needProcSnapshot := false
-    for _, idx := range inUseIndices {
-        if listener, ok := listeners[ports[idx]]; ok {
-            results[idx].PID = listener.pid
-            results[idx].LocalAddr = listener.localAddr
-            if listener.pid > 0 {
-                needProcSnapshot = true
-            }
-        }
     }
 
     var procNames map[int]string
@@ -149,29 +158,13 @@ func FreePort(port int) error {
     return KillProcessTree(status.PID)
 }
 
-func canBindLocalTCP(port int) bool {
-    addresses := []string{
-        fmt.Sprintf("127.0.0.1:%d", port),
-        fmt.Sprintf("0.0.0.0:%d", port),
-    }
-
-    for _, addr := range addresses {
-        listener, err := net.Listen("tcp4", addr)
-        if err != nil {
-            return false
-        }
-        _ = listener.Close()
-    }
-    return true
-}
-
-func snapshotListeningTCP() (map[int]tcpListener, error) {
+func getExtendedTCPTable(family uintptr) ([]byte, error) {
     var size uint32
     r1, _, _ := procGetExtendedTcpTbl.Call(
         0,
         uintptr(unsafe.Pointer(&size)),
         0,
-        afInet,
+        family,
         tcpTableOwnerPIDListener,
         0,
     )
@@ -189,54 +182,74 @@ func snapshotListeningTCP() (map[int]tcpListener, error) {
             uintptr(unsafe.Pointer(&buf[0])),
             uintptr(unsafe.Pointer(&size)),
             0,
-            afInet,
+            family,
             tcpTableOwnerPIDListener,
             0,
         )
         if r1 == 0 {
-            break
+            return buf, nil
         }
         if r1 != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
             return nil, fmt.Errorf("gagal membaca tabel TCP listening: %w", windows.Errno(r1))
         }
     }
-    if r1 != 0 {
-        return nil, fmt.Errorf("gagal membaca tabel TCP listening setelah resize: %w", windows.Errno(r1))
+    return nil, fmt.Errorf("gagal membaca tabel TCP listening setelah resize: %w", windows.Errno(r1))
+}
+
+func isLocalBindAddr(addr string) bool {
+    return strings.HasPrefix(addr, "127.0.0.1:") ||
+        strings.HasPrefix(addr, "0.0.0.0:") ||
+        strings.HasPrefix(addr, "[::1]:") ||
+        strings.HasPrefix(addr, "[::]:")
+}
+
+func recordListener(listeners map[int]tcpListener, port int, pid int, addr string) {
+    if existing, exists := listeners[port]; exists {
+        if isLocalBindAddr(existing.localAddr) || !isLocalBindAddr(addr) {
+            return
+        }
+    }
+    listeners[port] = tcpListener{
+        pid:       pid,
+        localAddr: addr,
+    }
+}
+
+func snapshotListeningTCP() (map[int]tcpListener, error) {
+    buf4, err := getExtendedTCPTable(afInet)
+    if err != nil {
+        return nil, err
     }
 
     listeners := make(map[int]tcpListener)
-    if len(buf) < 4 {
-        return listeners, nil
-    }
-
-    count := *(*uint32)(unsafe.Pointer(&buf[0]))
-    rowSize := int(unsafe.Sizeof(mibTCPRowOwnerPID{}))
-    if count == 0 || 4+int(count)*rowSize > len(buf) {
-        return listeners, nil
-    }
-
-    rows := unsafe.Slice((*mibTCPRowOwnerPID)(unsafe.Pointer(&buf[4])), count)
-    for _, row := range rows {
-        port := int((row.LocalPort&0xff)<<8 | (row.LocalPort>>8)&0xff)
-        ip := net.IPv4(
-            byte(row.LocalAddr),
-            byte(row.LocalAddr>>8),
-            byte(row.LocalAddr>>16),
-            byte(row.LocalAddr>>24),
-        ).String()
-        addr := ip + ":" + strconv.Itoa(port)
-
-        if existing, exists := listeners[port]; exists {
-            existingLocal := strings.HasPrefix(existing.localAddr, "127.0.0.1:") || strings.HasPrefix(existing.localAddr, "0.0.0.0:")
-            newLocal := ip == "127.0.0.1" || ip == "0.0.0.0"
-            if existingLocal || !newLocal {
-                continue
+    if len(buf4) >= 4 {
+        count := *(*uint32)(unsafe.Pointer(&buf4[0]))
+        rowSize := int(unsafe.Sizeof(mibTCPRowOwnerPID{}))
+        if count > 0 && 4+int(count)*rowSize <= len(buf4) {
+            rows := unsafe.Slice((*mibTCPRowOwnerPID)(unsafe.Pointer(&buf4[4])), count)
+            for _, row := range rows {
+                port := int((row.LocalPort&0xff)<<8 | (row.LocalPort>>8)&0xff)
+                ip := net.IPv4(
+                    byte(row.LocalAddr),
+                    byte(row.LocalAddr>>8),
+                    byte(row.LocalAddr>>16),
+                    byte(row.LocalAddr>>24),
+                ).String()
+                recordListener(listeners, port, int(row.OwningPID), ip+":"+strconv.Itoa(port))
             }
         }
+    }
 
-        listeners[port] = tcpListener{
-            pid:       int(row.OwningPID),
-            localAddr: addr,
+    if buf6, err6 := getExtendedTCPTable(afInet6); err6 == nil && len(buf6) >= 4 {
+        count := *(*uint32)(unsafe.Pointer(&buf6[0]))
+        rowSize := int(unsafe.Sizeof(mibTCP6RowOwnerPID{}))
+        if count > 0 && 4+int(count)*rowSize <= len(buf6) {
+            rows := unsafe.Slice((*mibTCP6RowOwnerPID)(unsafe.Pointer(&buf6[4])), count)
+            for _, row := range rows {
+                port := int((row.LocalPort&0xff)<<8 | (row.LocalPort>>8)&0xff)
+                ip := net.IP(row.LocalAddr[:]).String()
+                recordListener(listeners, port, int(row.OwningPID), net.JoinHostPort(ip, strconv.Itoa(port)))
+            }
         }
     }
 

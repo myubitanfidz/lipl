@@ -83,6 +83,7 @@ type Manager struct {
     startTimeout    time.Duration
     mu              sync.Mutex
     tunnels         map[string]*activeTunnel
+    starting        map[string]struct{}
     buildCmd        func(binary string, opts StartOptions) *exec.Cmd
     binCacheMu      sync.Mutex
     cachedBinPath   string
@@ -96,6 +97,7 @@ func NewManager(binDir string, logsDir string) *Manager {
         logsDir:      logsDir,
         startTimeout: defaultStartTimeout,
         tunnels:      make(map[string]*activeTunnel),
+        starting:     make(map[string]struct{}),
     }
     m.buildCmd = defaultTunnelCommand
     return m
@@ -281,7 +283,25 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (TunnelInfo, err
         m.mu.Unlock()
         return info, nil
     }
+    if _, busy := m.starting[opts.ProjectID]; busy {
+        m.mu.Unlock()
+        return TunnelInfo{}, fmt.Errorf("tunnel untuk proyek %q sedang dalam proses dinyalakan", opts.ProjectID)
+    }
+    if m.starting == nil {
+        m.starting = make(map[string]struct{})
+    }
+    m.starting[opts.ProjectID] = struct{}{}
     m.mu.Unlock()
+
+    released := false
+    defer func() {
+        if released {
+            return
+        }
+        m.mu.Lock()
+        delete(m.starting, opts.ProjectID)
+        m.mu.Unlock()
+    }()
 
     binPath := m.FindBinary()
     if binPath == "" {
@@ -328,6 +348,8 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (TunnelInfo, err
 
     m.mu.Lock()
     m.tunnels[opts.ProjectID] = entry
+    delete(m.starting, opts.ProjectID)
+    released = true
     m.mu.Unlock()
 
     waitCtx, cancel := ensureTimeout(ctx, m.startTimeout)

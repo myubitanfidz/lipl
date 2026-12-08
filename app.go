@@ -63,9 +63,10 @@ type App struct {
     sslMgr         *ssl.Manager
     shareMgr       *share.Manager
     tray           *sys.Tray
-    quitting       atomic.Bool
-    initErr        error
-    runHostsHelper func(ctx context.Context, helperExePath string, tmpDir string, domains []string) error
+    quitting        atomic.Bool
+    initErr         error
+    hostsHelperPath string
+    runHostsHelper  func(ctx context.Context, helperExePath string, tmpDir string, domains []string) error
 }
 
 // NewApp membuat instance App dengan deteksi otomatis direktori runtime portabel.
@@ -413,7 +414,7 @@ func (a *App) GetDashboardState() (DashboardState, error) {
         Services:        services,
         ProjectCount:    len(registry.List()),
         MissingBinaries: missing,
-        HelperAvailable: findHostsHelperPath(paths.BinDir) != "",
+        HelperAvailable: a.cachedHostsHelperPath(paths.BinDir) != "",
         Ready:           len(missing) == 0,
     }, nil
 }
@@ -678,6 +679,23 @@ func resolveRuntimeRoot() string {
     }
 
     return "runtime"
+}
+
+func (a *App) cachedHostsHelperPath(binDir string) string {
+    a.stateMu.RLock()
+    cached := a.hostsHelperPath
+    a.stateMu.RUnlock()
+    if cached != "" {
+        return cached
+    }
+
+    found := findHostsHelperPath(binDir)
+    if found != "" {
+        a.stateMu.Lock()
+        a.hostsHelperPath = found
+        a.stateMu.Unlock()
+    }
+    return found
 }
 
 func findHostsHelperPath(binDir string) string {
