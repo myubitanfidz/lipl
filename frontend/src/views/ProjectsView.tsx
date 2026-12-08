@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatError, liplApi } from "../lib/wailsBridge";
-import type { Project, SSLStatus, ShareStatus, TunnelInfo } from "../types/lipl";
+import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
+import type {
+  Project,
+  SSLStatus,
+  ShareDownloadProgress,
+  ShareStatus,
+  TunnelInfo,
+} from "../types/lipl";
 
 interface ProjectsViewProps {
   droppedPaths: string[];
@@ -20,6 +26,7 @@ export function ProjectsView({
   const [projects, setProjects] = useState<Project[]>([]);
   const [sslStatus, setSSLStatus] = useState<SSLStatus | null>(null);
   const [shareStatus, setShareStatus] = useState<ShareStatus | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<ShareDownloadProgress | null>(null);
   const [customDomain, setCustomDomain] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -53,6 +60,31 @@ export function ProjectsView({
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const unsubStatus = subscribeWailsEvent<ShareStatus>("share:updated", (next) => {
+      if (!next) {
+        return;
+      }
+      applyShareStatus(next);
+      if (next.installed) {
+        setDownloadProgress(null);
+      }
+    });
+    const unsubProgress = subscribeWailsEvent<ShareDownloadProgress>(
+      "share:download-progress",
+      (progress) => {
+        if (!progress) {
+          return;
+        }
+        setDownloadProgress(progress);
+      }
+    );
+    return () => {
+      unsubStatus();
+      unsubProgress();
+    };
+  }, [applyShareStatus]);
 
   useEffect(() => {
     if (!windowVisible) {
@@ -157,6 +189,7 @@ export function ProjectsView({
 
   const handleDownloadCloudflared = async () => {
     setBusyKey("download-cf");
+    setDownloadProgress(null);
     try {
       const next = await liplApi.DownloadCloudflared();
       applyShareStatus(next);
@@ -165,6 +198,7 @@ export function ProjectsView({
       onNotify("err", formatError(err));
     } finally {
       setBusyKey(null);
+      setDownloadProgress(null);
     }
   };
 
@@ -388,7 +422,13 @@ export function ProjectsView({
                 disabled={isBusy}
                 onClick={handleDownloadCloudflared}
               >
-                {busyKey === "download-cf" ? "Mengunduh..." : "Unduh cloudflared Otomatis"}
+                {busyKey === "download-cf"
+                  ? downloadProgress && downloadProgress.total > 0
+                    ? `Mengunduh ${downloadProgress.percent}%...`
+                    : downloadProgress && downloadProgress.downloaded > 0
+                      ? `Mengunduh ${(downloadProgress.downloaded / (1024 * 1024)).toFixed(1)} MB...`
+                      : "Mengunduh..."
+                  : "Unduh cloudflared Otomatis"}
               </button>
             ) : (
               shareStatus.activeCount > 0 && (

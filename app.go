@@ -86,10 +86,21 @@ func (a *App) startup(ctx context.Context) {
     a.stateMu.Lock()
     a.ctx = ctx
     pm := a.pm
+    shareMgr := a.shareMgr
     a.stateMu.Unlock()
 
     if pm != nil {
         _, _ = pm.CleanupOrphans()
+    }
+    if shareMgr != nil {
+        shareMgr.SetCallbacks(
+            func(st share.Status) {
+                wailsRuntime.EventsEmit(ctx, "share:updated", st)
+            },
+            func(p share.DownloadProgress) {
+                wailsRuntime.EventsEmit(ctx, "share:download-progress", p)
+            },
+        )
     }
 
     a.startSystemTray()

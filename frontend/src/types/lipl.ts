@@ -115,6 +115,12 @@ export interface ShareStatus {
   tunnels: TunnelInfo[];
 }
 
+export interface ShareDownloadProgress {
+  downloaded: number;
+  total: number;
+  percent: number;
+}
+
 export interface Project {
   id: string;
   name: string;

@@ -67,6 +67,13 @@ type Status struct {
     Tunnels     []TunnelInfo `json:"tunnels"`
 }
 
+// DownloadProgress merangkum progres unduhan binary cloudflared untuk UI.
+type DownloadProgress struct {
+    Downloaded int64 `json:"downloaded"`
+    Total      int64 `json:"total"`
+    Percent    int   `json:"percent"`
+}
+
 type activeTunnel struct {
     info      TunnelInfo
     cmd       *exec.Cmd
@@ -81,6 +88,9 @@ type Manager struct {
     binDir          string
     logsDir         string
     startTimeout    time.Duration
+    downloadURL     string
+    httpClient      *http.Client
+    minBinaryBytes  int64
     mu              sync.Mutex
     tunnels         map[string]*activeTunnel
     starting        map[string]struct{}
@@ -88,19 +98,51 @@ type Manager struct {
     binCacheMu      sync.Mutex
     cachedBinPath   string
     cachedMissUntil time.Time
+    cbMu            sync.RWMutex
+    onStatusChange  func(Status)
+    onDownloadProg  func(DownloadProgress)
 }
 
 // NewManager membuat pengelola tunnel yang mencari cloudflared di runtime/bin atau PATH.
 func NewManager(binDir string, logsDir string) *Manager {
     m := &Manager{
-        binDir:       binDir,
-        logsDir:      logsDir,
-        startTimeout: defaultStartTimeout,
-        tunnels:      make(map[string]*activeTunnel),
-        starting:     make(map[string]struct{}),
+        binDir:         binDir,
+        logsDir:        logsDir,
+        startTimeout:   defaultStartTimeout,
+        downloadURL:    CloudflaredDownloadURL,
+        httpClient:     http.DefaultClient,
+        minBinaryBytes: minValidBinaryBytes,
+        tunnels:        make(map[string]*activeTunnel),
+        starting:       make(map[string]struct{}),
     }
     m.buildCmd = defaultTunnelCommand
     return m
+}
+
+// SetCallbacks mendaftarkan callback opsional untuk perubahan status tunnel dan progres unduhan.
+func (m *Manager) SetCallbacks(onStatusChange func(Status), onDownloadProgress func(DownloadProgress)) {
+    m.cbMu.Lock()
+    m.onStatusChange = onStatusChange
+    m.onDownloadProg = onDownloadProgress
+    m.cbMu.Unlock()
+}
+
+func (m *Manager) emitStatusChange() {
+    m.cbMu.RLock()
+    fn := m.onStatusChange
+    m.cbMu.RUnlock()
+    if fn != nil {
+        fn(m.Status())
+    }
+}
+
+func (m *Manager) emitDownloadProgress(p DownloadProgress) {
+    m.cbMu.RLock()
+    fn := m.onDownloadProg
+    m.cbMu.RUnlock()
+    if fn != nil {
+        fn(p)
+    }
 }
 
 // ExtractTryCloudflareURL mengambil URL publik trycloudflare.com pertama dari baris log cloudflared.
@@ -117,6 +159,8 @@ func BuildTunnelArgs(opts StartOptions) []string {
     args := []string{
         "tunnel",
         "--no-autoupdate",
+        "--edge-ip-version", "4",
+        "--protocol", "http2",
         "--url", opts.TargetURL,
     }
     if strings.TrimSpace(opts.OriginHost) != "" {
@@ -211,20 +255,34 @@ func (m *Manager) Status() Status {
 // secara atomik serta memverifikasi header executable Windows (MZ).
 func (m *Manager) DownloadBinary(ctx context.Context) (string, error) {
     dstPath := m.ManagedBinaryPath()
-    if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+    dstDir := filepath.Dir(dstPath)
+    if err := os.MkdirAll(dstDir, 0o755); err != nil {
         return "", fmt.Errorf("gagal membuat folder cloudflared: %w", err)
     }
 
     dlCtx, cancel := ensureTimeout(ctx, downloadTimeout)
     defer cancel()
 
-    req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, CloudflaredDownloadURL, nil)
+    dlURL := m.downloadURL
+    if dlURL == "" {
+        dlURL = CloudflaredDownloadURL
+    }
+    client := m.httpClient
+    if client == nil {
+        client = http.DefaultClient
+    }
+    minBytes := m.minBinaryBytes
+    if minBytes <= 0 {
+        minBytes = minValidBinaryBytes
+    }
+
+    req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, dlURL, nil)
     if err != nil {
         return "", fmt.Errorf("gagal menyiapkan permintaan unduh cloudflared: %w", err)
     }
     req.Header.Set("User-Agent", "lipl-local-dev/1.0")
 
-    resp, err := http.DefaultClient.Do(req)
+    resp, err := client.Do(req)
     if err != nil {
         return "", fmt.Errorf("gagal mengunduh cloudflared dari GitHub: %w", err)
     }
@@ -236,37 +294,86 @@ func (m *Manager) DownloadBinary(ctx context.Context) (string, error) {
         return "", fmt.Errorf("server GitHub mengembalikan status HTTP %d saat mengunduh cloudflared", resp.StatusCode)
     }
 
-    tmpPath := dstPath + ".tmp"
-    outFile, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+    outFile, err := os.CreateTemp(dstDir, "cloudflared-*.tmp")
     if err != nil {
-        return "", fmt.Errorf("gagal membuat file sementara %s: %w", tmpPath, err)
+        return "", fmt.Errorf("gagal membuat file sementara di %s: %w", dstDir, err)
+    }
+    tmpPath := outFile.Name()
+    renamed := false
+    defer func() {
+        if !renamed {
+            _ = os.Remove(tmpPath)
+        }
+    }()
+
+    total := resp.ContentLength
+    var written int64
+    buf := make([]byte, 32*1024)
+    lastEmitAt := time.Time{}
+    lastPercent := -1
+
+    for {
+        n, readErr := resp.Body.Read(buf)
+        if n > 0 {
+            if _, writeErr := outFile.Write(buf[:n]); writeErr != nil {
+                _ = outFile.Close()
+                return "", fmt.Errorf("gagal menulis file unduhan cloudflared: %w", writeErr)
+            }
+            written += int64(n)
+            percent := 0
+            if total > 0 {
+                percent = int(written * 100 / total)
+                if percent > 100 {
+                    percent = 100
+                }
+            }
+            now := time.Now()
+            if lastEmitAt.IsZero() || now.Sub(lastEmitAt) >= 100*time.Millisecond || (total > 0 && percent-lastPercent >= 2) {
+                lastEmitAt = now
+                lastPercent = percent
+                m.emitDownloadProgress(DownloadProgress{
+                    Downloaded: written,
+                    Total:      total,
+                    Percent:    percent,
+                })
+            }
+        }
+        if readErr == io.EOF {
+            break
+        }
+        if readErr != nil {
+            _ = outFile.Close()
+            return "", fmt.Errorf("unduhan cloudflared terputus: %w", readErr)
+        }
     }
 
-    written, copyErr := io.Copy(outFile, resp.Body)
-    closeErr := outFile.Close()
-    if copyErr != nil {
-        _ = os.Remove(tmpPath)
-        return "", fmt.Errorf("unduhan cloudflared terputus: %w", copyErr)
+    if err := outFile.Close(); err != nil {
+        return "", fmt.Errorf("gagal menutup file unduhan cloudflared: %w", err)
     }
-    if closeErr != nil {
-        _ = os.Remove(tmpPath)
-        return "", fmt.Errorf("gagal menutup file unduhan cloudflared: %w", closeErr)
-    }
-    if written < minValidBinaryBytes {
-        _ = os.Remove(tmpPath)
+    if written < minBytes {
         return "", fmt.Errorf("ukuran file cloudflared terlalu kecil (%d byte), unduhan kemungkinan tidak utuh", written)
     }
     if !hasWindowsPEHeader(tmpPath) {
-        _ = os.Remove(tmpPath)
         return "", errors.New("file yang diunduh bukan executable Windows yang valid")
     }
 
     if err := os.Rename(tmpPath, dstPath); err != nil {
-        _ = os.Remove(tmpPath)
         return "", fmt.Errorf("gagal menyimpan cloudflared.exe ke %s: %w", dstPath, err)
     }
+    renamed = true
+
+    finalPercent := 100
+    if total <= 0 {
+        total = written
+    }
+    m.emitDownloadProgress(DownloadProgress{
+        Downloaded: written,
+        Total:      total,
+        Percent:    finalPercent,
+    })
 
     m.setCachedBinary(dstPath)
+    m.emitStatusChange()
     return dstPath, nil
 }
 
@@ -361,6 +468,7 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (TunnelInfo, err
         entry.info.PublicURL = publicURL
         result := entry.info
         m.mu.Unlock()
+        m.emitStatusChange()
         return result, nil
 
     case <-entry.done:
@@ -476,6 +584,7 @@ func (m *Manager) waitExit(
     }
     close(entry.done)
     m.mu.Unlock()
+    m.emitStatusChange()
 }
 
 func (a *activeTunnel) appendTail(line string) {

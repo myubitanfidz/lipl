@@ -3,7 +3,10 @@
 package share
 
 import (
+    "bytes"
     "context"
+    "net/http"
+    "net/http/httptest"
     "os"
     "os/exec"
     "path/filepath"
@@ -34,7 +37,14 @@ func TestBuildTunnelArgsHTTPAndHTTPS(t *testing.T) {
         UseHTTPS:   false,
     }), " ")
 
-    for _, want := range []string{"tunnel", "--no-autoupdate", "--url http://127.0.0.1:80", "--http-host-header uks-digital.test"} {
+    for _, want := range []string{
+        "tunnel",
+        "--no-autoupdate",
+        "--edge-ip-version 4",
+        "--protocol http2",
+        "--url http://127.0.0.1:80",
+        "--http-host-header uks-digital.test",
+    } {
         if !strings.Contains(httpArgs, want) {
             t.Fatalf("argumen HTTP tidak memuat %q: %s", want, httpArgs)
         }
@@ -224,4 +234,92 @@ func TestManagerConcurrentStartSameProjectPreventsDuplicateSpawn(t *testing.T) {
     if got := spawns.Load(); got != 1 {
         t.Fatalf("buildCmd seharusnya hanya dipanggil 1x untuk ProjectID sama, dapat %d (errs=%v)", got, errs)
     }
+}
+
+func TestDownloadBinaryAtomicSaveAndRejectsNonPE(t *testing.T) {
+    t.Run("atomic save valid PE with progress callback", func(t *testing.T) {
+        payload := append([]byte{'M', 'Z'}, bytes.Repeat([]byte{'A'}, 4094)...)
+        srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            w.WriteHeader(http.StatusOK)
+            _, _ = w.Write(payload)
+        }))
+        defer srv.Close()
+
+        tmp := t.TempDir()
+        mgr := NewManager(filepath.Join(tmp, "bin"), filepath.Join(tmp, "logs"))
+        mgr.downloadURL = srv.URL
+        mgr.httpClient = srv.Client()
+        mgr.minBinaryBytes = 1024
+
+        var gotProgress []DownloadProgress
+        var statusEmitted atomic.Bool
+        var mu sync.Mutex
+        mgr.SetCallbacks(
+            func(st Status) {
+                if st.Installed {
+                    statusEmitted.Store(true)
+                }
+            },
+            func(p DownloadProgress) {
+                mu.Lock()
+                gotProgress = append(gotProgress, p)
+                mu.Unlock()
+            },
+        )
+
+        dst, err := mgr.DownloadBinary(context.Background())
+        if err != nil {
+            t.Fatalf("DownloadBinary gagal: %v", err)
+        }
+        data, err := os.ReadFile(dst)
+        if err != nil || !bytes.Equal(data, payload) {
+            t.Fatalf("isi binary hasil unduhan tidak cocok (err=%v, len=%d)", err, len(data))
+        }
+        entries, err := os.ReadDir(filepath.Dir(dst))
+        if err != nil {
+            t.Fatalf("gagal membaca direktori target: %v", err)
+        }
+        for _, e := range entries {
+            if strings.HasSuffix(e.Name(), ".tmp") {
+                t.Fatalf("file sementara tertinggal setelah atomic rename: %s", e.Name())
+            }
+        }
+        mu.Lock()
+        defer mu.Unlock()
+        if len(gotProgress) == 0 || gotProgress[len(gotProgress)-1].Percent != 100 {
+            t.Fatalf("progres unduhan tidak mencapai 100%%: %+v", gotProgress)
+        }
+        if !statusEmitted.Load() {
+            t.Fatalf("callback status Installed tidak dipicu setelah unduhan selesai")
+        }
+    })
+
+    t.Run("rejects non-PE payload and cleans temp file", func(t *testing.T) {
+        payload := bytes.Repeat([]byte("<html>error</html>"), 128)
+        srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            w.WriteHeader(http.StatusOK)
+            _, _ = w.Write(payload)
+        }))
+        defer srv.Close()
+
+        tmp := t.TempDir()
+        mgr := NewManager(filepath.Join(tmp, "bin"), filepath.Join(tmp, "logs"))
+        mgr.downloadURL = srv.URL
+        mgr.httpClient = srv.Client()
+        mgr.minBinaryBytes = 1024
+
+        if _, err := mgr.DownloadBinary(context.Background()); err == nil {
+            t.Fatalf("DownloadBinary seharusnya menolak payload non-PE")
+        }
+        if _, err := os.Stat(mgr.ManagedBinaryPath()); !os.IsNotExist(err) {
+            t.Fatalf("file tujuan tidak boleh terbuat saat payload non-PE ditolak")
+        }
+        entries, err := os.ReadDir(filepath.Dir(mgr.ManagedBinaryPath()))
+        if err != nil {
+            t.Fatalf("gagal membaca direktori target: %v", err)
+        }
+        if len(entries) != 0 {
+            t.Fatalf("direktori target seharusnya bersih dari file sementara, ditemukan %d file", len(entries))
+        }
+    })
 }
