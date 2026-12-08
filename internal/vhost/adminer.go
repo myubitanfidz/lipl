@@ -1,17 +1,22 @@
 package vhost
 
 import (
-    "fmt"
-    "os"
-    "path/filepath"
-    "strings"
+	"bytes"
+	_ "embed"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 )
 
-const (
-    // DefaultAdminerDomain adalah domain lokal standar untuk mengakses Adminer di lipl.
-    DefaultAdminerDomain = "db.test"
+//go:embed adminer.css
+var adminerThemeCSS []byte
 
-    adminerLauncherMarker = "// LIPL_ADMINER_LAUNCHER"
+const (
+	// DefaultAdminerDomain adalah domain lokal standar untuk mengakses Adminer di lipl.
+	DefaultAdminerDomain = "db.test"
+
+	adminerLauncherMarker = "// LIPL_ADMINER_LAUNCHER"
 )
 
 // adminerLauncherPHP membungkus adminer.php agar login root lokal tanpa password
@@ -47,32 +52,47 @@ include __DIR__ . '/adminer.php';
 
 // HasAdminerBinary memeriksa apakah file adminer.php tersedia di direktori adminerDir.
 func HasAdminerBinary(adminerDir string) bool {
-    if strings.TrimSpace(adminerDir) == "" {
-        return false
-    }
-    return fileExists(filepath.Join(adminerDir, "adminer.php"))
+	if strings.TrimSpace(adminerDir) == "" {
+		return false
+	}
+	return fileExists(filepath.Join(adminerDir, "adminer.php"))
+}
+
+func ensureAdminerCSS(adminerDir string) error {
+	cssPath := filepath.Join(adminerDir, "adminer.css")
+	if existing, err := os.ReadFile(cssPath); err == nil && bytes.Equal(existing, adminerThemeCSS) {
+		return nil
+	}
+	if err := writeFileAtomic(cssPath, adminerThemeCSS); err != nil {
+		return fmt.Errorf("gagal membuat tema Adminer %s: %w", cssPath, err)
+	}
+	return nil
 }
 
 // EnsureAdminerLauncher membuat atau menyinkronkan file index.php peluncur lokal
-// di sebelah adminer.php tanpa menimpa file index.php kustom milik pengguna.
+// dan adminer.css di sebelah adminer.php tanpa menimpa file index.php kustom milik pengguna.
 func EnsureAdminerLauncher(adminerDir string) (bool, error) {
-    if !HasAdminerBinary(adminerDir) {
-        return false, nil
-    }
+	if !HasAdminerBinary(adminerDir) {
+		return false, nil
+	}
 
-    indexPath := filepath.Join(adminerDir, "index.php")
-    if existing, err := os.ReadFile(indexPath); err == nil {
-        if !strings.Contains(string(existing), adminerLauncherMarker) {
-            // Hormati file index.php buatan pengguna sendiri.
-            return true, nil
-        }
-        if string(existing) == adminerLauncherPHP {
-            return true, nil
-        }
-    }
+	if err := ensureAdminerCSS(adminerDir); err != nil {
+		return false, err
+	}
 
-    if err := writeFileAtomic(indexPath, []byte(adminerLauncherPHP)); err != nil {
-        return false, fmt.Errorf("gagal membuat peluncur Adminer %s: %w", indexPath, err)
-    }
-    return true, nil
+	indexPath := filepath.Join(adminerDir, "index.php")
+	if existing, err := os.ReadFile(indexPath); err == nil {
+		if !strings.Contains(string(existing), adminerLauncherMarker) {
+			// Hormati file index.php buatan pengguna sendiri.
+			return true, nil
+		}
+		if string(existing) == adminerLauncherPHP {
+			return true, nil
+		}
+	}
+
+	if err := writeFileAtomic(indexPath, []byte(adminerLauncherPHP)); err != nil {
+		return false, fmt.Errorf("gagal membuat peluncur Adminer %s: %w", indexPath, err)
+	}
+	return true, nil
 }

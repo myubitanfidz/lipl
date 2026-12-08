@@ -253,11 +253,22 @@ func TestNginxGeneratorSyncHTTPHTTPSAndAdminer(t *testing.T) {
     if err != nil {
         t.Fatalf("vhost auto.db.test.conf seharusnya terbentuk otomatis: %v", err)
     }
-    if !strings.Contains(string(adminerRaw), "server_name db.test;") {
-        t.Fatalf("vhost Adminer tidak memuat server_name db.test:\n%s", string(adminerRaw))
+    adminerConf := string(adminerRaw)
+    for _, expected := range []string{
+        "listen 127.0.0.1:80;",
+        "server_name db.test;",
+        "try_files $uri $uri/ /index.php?$query_string;",
+        `location ~ \.php$`,
+    } {
+        if !strings.Contains(adminerConf, expected) {
+            t.Fatalf("vhost Adminer tidak memuat %q:\n%s", expected, adminerConf)
+        }
     }
     if !fileExists(filepath.Join(adminerDir, "index.php")) {
         t.Fatalf("peluncur index.php Adminer seharusnya otomatis dibuat")
+    }
+    if !fileExists(filepath.Join(adminerDir, "adminer.css")) {
+        t.Fatalf("tema adminer.css Adminer seharusnya otomatis dibuat di sebelah index.php")
     }
 
     if fileExists(staleFile) {
@@ -389,5 +400,135 @@ func TestRunHelperElevatedRespectsCancelledContext(t *testing.T) {
     err := runHelperElevated(ctx, dummyExe, []string{"-action", "sync"})
     if !errors.Is(err, context.Canceled) {
         t.Fatalf("runHelperElevated dengan context dibatalkan seharusnya mengembalikan context.Canceled, dapat %v", err)
+    }
+}
+
+func assertValidAdminerCSS(t *testing.T, cssPath string) {
+    t.Helper()
+    raw, err := os.ReadFile(cssPath)
+    if err != nil {
+        t.Fatalf("adminer.css seharusnya ditulis di %s: %v", cssPath, err)
+    }
+    css := strings.TrimSpace(string(raw))
+    if css == "" {
+        t.Fatalf("adminer.css tidak boleh kosong")
+    }
+    for _, token := range []string{
+        "#menu",
+        "#breadcrumb",
+        "prefers-color-scheme: dark",
+        "tabular-nums",
+        "@media",
+    } {
+        if !strings.Contains(css, token) {
+            t.Fatalf("adminer.css seharusnya memuat aturan tema %q", token)
+        }
+    }
+}
+
+func TestEnsureAdminerLauncherWritesThemeCSS(t *testing.T) {
+    t.Run("fresh_dir", func(t *testing.T) {
+        adminerDir := t.TempDir()
+        if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte("<?php // stub"), 0o644); err != nil {
+            t.Fatalf("gagal membuat stub adminer.php: %v", err)
+        }
+
+        ok, err := EnsureAdminerLauncher(adminerDir)
+        if err != nil || !ok {
+            t.Fatalf("EnsureAdminerLauncher gagal: ok=%v err=%v", ok, err)
+        }
+        if !fileExists(filepath.Join(adminerDir, "index.php")) {
+            t.Fatalf("index.php seharusnya dibuat")
+        }
+        assertValidAdminerCSS(t, filepath.Join(adminerDir, "adminer.css"))
+    })
+
+    t.Run("existing_lipl_managed_index", func(t *testing.T) {
+        adminerDir := t.TempDir()
+        if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte("<?php // stub"), 0o644); err != nil {
+            t.Fatalf("gagal membuat stub adminer.php: %v", err)
+        }
+        indexPath := filepath.Join(adminerDir, "index.php")
+        if err := os.WriteFile(indexPath, []byte(adminerLauncherPHP), 0o644); err != nil {
+            t.Fatalf("gagal membuat index.php bawaan: %v", err)
+        }
+
+        ok, err := EnsureAdminerLauncher(adminerDir)
+        if err != nil || !ok {
+            t.Fatalf("EnsureAdminerLauncher gagal saat index.php bawaan sudah ada: ok=%v err=%v", ok, err)
+        }
+        assertValidAdminerCSS(t, filepath.Join(adminerDir, "adminer.css"))
+    })
+
+    t.Run("existing_custom_user_index", func(t *testing.T) {
+        adminerDir := t.TempDir()
+        if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte("<?php // stub"), 0o644); err != nil {
+            t.Fatalf("gagal membuat stub adminer.php: %v", err)
+        }
+        customIndex := "<?php\n// custom user launcher\ninclude __DIR__ . '/adminer.php';\n"
+        indexPath := filepath.Join(adminerDir, "index.php")
+        if err := os.WriteFile(indexPath, []byte(customIndex), 0o644); err != nil {
+            t.Fatalf("gagal membuat index.php kustom: %v", err)
+        }
+
+        ok, err := EnsureAdminerLauncher(adminerDir)
+        if err != nil || !ok {
+            t.Fatalf("EnsureAdminerLauncher gagal saat index.php kustom ada: ok=%v err=%v", ok, err)
+        }
+        gotIndex, err := os.ReadFile(indexPath)
+        if err != nil {
+            t.Fatalf("gagal membaca ulang index.php kustom: %v", err)
+        }
+        if string(gotIndex) != customIndex {
+            t.Fatalf("index.php kustom pengguna tidak boleh ditimpa")
+        }
+        assertValidAdminerCSS(t, filepath.Join(adminerDir, "adminer.css"))
+    })
+
+    t.Run("no_adminer_binary", func(t *testing.T) {
+        adminerDir := t.TempDir()
+        ok, err := EnsureAdminerLauncher(adminerDir)
+        if err != nil || ok {
+            t.Fatalf("tanpa adminer.php seharusnya mengembalikan (false, nil), dapat (%v, %v)", ok, err)
+        }
+        if fileExists(filepath.Join(adminerDir, "adminer.css")) {
+            t.Fatalf("adminer.css tidak boleh dibuat jika adminer.php tidak ada")
+        }
+    })
+}
+
+func TestRenderAdminerConfigServesStaticAssetsLocally(t *testing.T) {
+    baseDir := t.TempDir()
+    gen, err := NewNginxGenerator(NginxGeneratorConfig{
+        SitesEnabledDir: filepath.Join(baseDir, "sites-enabled"),
+        NginxConfDir:    filepath.Join(baseDir, "nginx"),
+        AdminerDir:      filepath.Join(baseDir, "adminer"),
+        HTTPPort:        8080,
+    })
+    if err != nil {
+        t.Fatalf("gagal membuat NginxGenerator: %v", err)
+    }
+
+    conf, err := gen.RenderAdminerConfig()
+    if err != nil {
+        t.Fatalf("RenderAdminerConfig gagal: %v", err)
+    }
+
+    for _, expected := range []string{
+        "listen 127.0.0.1:8080;",
+        "server_name db.test;",
+        "location / {\n        try_files $uri $uri/ /index.php?$query_string;",
+        "location ~ \\.php$ {\n        try_files $uri =404;\n        fastcgi_pass lipl_php_pool;",
+    } {
+        if !strings.Contains(conf, expected) {
+            t.Fatalf("konfigurasi Adminer tidak memuat %q:\n%s", expected, conf)
+        }
+    }
+
+    if strings.Contains(conf, "listen 8080;") || strings.Contains(conf, "listen 0.0.0.0") {
+        t.Fatalf("konfigurasi Adminer harus tetap terisolasi di 127.0.0.1:\n%s", conf)
+    }
+    if strings.Contains(conf, `\.css$`) {
+        t.Fatalf("aset statis .css tidak boleh diarahkan ke PHP-CGI:\n%s", conf)
     }
 }
