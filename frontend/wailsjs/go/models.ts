@@ -637,9 +637,9 @@ export namespace setup {
 export namespace share {
 	
 	export class TunnelInfo {
+	    provider: string;
 	    projectId: string;
 	    domain: string;
-	    provider: string;
 	    publicUrl: string;
 	    targetUrl: string;
 	    pid: number;
@@ -654,9 +654,9 @@ export namespace share {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.provider = source["provider"];
 	        this.projectId = source["projectId"];
 	        this.domain = source["domain"];
-	        this.provider = source["provider"];
 	        this.publicUrl = source["publicUrl"];
 	        this.targetUrl = source["targetUrl"];
 	        this.pid = source["pid"];
