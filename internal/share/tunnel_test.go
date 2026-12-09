@@ -3,8 +3,10 @@
 package share
 
 import (
+    "archive/zip"
     "bytes"
     "context"
+    "encoding/json"
     "net/http"
     "net/http/httptest"
     "os"
@@ -323,3 +325,392 @@ func TestDownloadBinaryAtomicSaveAndRejectsNonPE(t *testing.T) {
         }
     })
 }
+
+func TestExtractNgrokURL(t *testing.T) {
+    cases := []struct {
+        line   string
+        want   string
+        wantOK bool
+    }{
+        {
+            line:   `t=2026-12-08T10:00:00+0700 lvl=info msg="started tunnel" obj=tunnels addr=http://127.0.0.1:80 url=https://demo-1234.ngrok-free.app`,
+            want:   "https://demo-1234.ngrok-free.app",
+            wantOK: true,
+        },
+        {
+            line:   `lvl=info msg="started tunnel" url=https://Quiet-Otter-99.ngrok-free.dev`,
+            want:   "https://quiet-otter-99.ngrok-free.dev",
+            wantOK: true,
+        },
+        {
+            line:   `lvl=info msg="started tunnel" url="https://team-portal.eu.ngrok.app"`,
+            want:   "https://team-portal.eu.ngrok.app",
+            wantOK: true,
+        },
+        {
+            line:   `lvl=info msg="started tunnel" url=https://legacy-demo.ngrok.io`,
+            want:   "https://legacy-demo.ngrok.io",
+            wantOK: true,
+        },
+        {
+            line:   `err="Install your authtoken: https://dashboard.ngrok.com/get-started/your-authtoken"`,
+            want:   "",
+            wantOK: false,
+        },
+        {
+            line:   `err="see https://ngrok.com/docs/errors/err_ngrok_4018 for details"`,
+            want:   "",
+            wantOK: false,
+        },
+        {
+            line:   `url=https://spoof.ngrok.apple.com`,
+            want:   "",
+            wantOK: false,
+        },
+    }
+
+    for _, tc := range cases {
+        got, ok := ExtractNgrokURL(tc.line)
+        if ok != tc.wantOK || got != tc.want {
+            t.Fatalf("ExtractNgrokURL(%q) = (%q, %v), harap (%q, %v)", tc.line, got, ok, tc.want, tc.wantOK)
+        }
+    }
+}
+
+func TestBuildNgrokArgs(t *testing.T) {
+    cfgPath := `C:\lipl\runtime\etc\ngrok\ngrok.yml`
+    args := BuildNgrokArgs(StartOptions{
+        Provider:   ProviderNgrok,
+        TargetURL:  "http://127.0.0.1:8080",
+        OriginHost: "toko.test",
+        HTTPPort:   8080,
+    }, cfgPath)
+
+    joined := strings.Join(args, " ")
+    for _, want := range []string{
+        "http",
+        "--config " + cfgPath,
+        "--host-header=toko.test",
+        "--log=stdout",
+        "--log-format=logfmt",
+        "http://127.0.0.1:8080",
+    } {
+        if !strings.Contains(joined, want) {
+            t.Fatalf("BuildNgrokArgs tidak memuat %q: %v", want, args)
+        }
+    }
+    if args[len(args)-1] != "http://127.0.0.1:8080" {
+        t.Fatalf("argumen terakhir seharusnya target URL, dapat %q", args[len(args)-1])
+    }
+
+    fallbackArgs := BuildNgrokArgs(StartOptions{
+        HTTPPort: 8888,
+    }, "")
+    fallbackJoined := strings.Join(fallbackArgs, " ")
+    if !strings.Contains(fallbackJoined, "--host-header=127.0.0.1:8888") || fallbackArgs[len(fallbackArgs)-1] != "http://127.0.0.1:8888" {
+        t.Fatalf("fallback HTTPPort BuildNgrokArgs tidak sesuai: %v", fallbackArgs)
+    }
+}
+
+func TestValidateAndMaskNgrokAuthToken(t *testing.T) {
+    validRaw := "  2abcDEF_1234567890-xyz.token  "
+    got, err := ValidateNgrokAuthToken(validRaw)
+    if err != nil || got != "2abcDEF_1234567890-xyz.token" {
+        t.Fatalf("token valid ditolak: got=%q err=%v", got, err)
+    }
+
+    for _, bad := range []string{
+        "",
+        "   ",
+        "short_token_123",
+        strings.Repeat("a", 257),
+        "2abc1234567890\"injection: true",
+        "2abc1234567890\n  web_addr: 0.0.0.0:4040",
+        "2abc1234567890 --config evil.yml",
+    } {
+        if _, err := ValidateNgrokAuthToken(bad); err == nil {
+            t.Fatalf("ValidateNgrokAuthToken seharusnya menolak %q", bad)
+        }
+    }
+
+    if m := MaskAuthToken(""); m != "" {
+        t.Fatalf("MaskAuthToken kosong seharusnya kosong, dapat %q", m)
+    }
+    if m := MaskAuthToken("12345678"); m != "â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" {
+        t.Fatalf("MaskAuthToken <=8 karakter seharusnya disamarkan penuh, dapat %q", m)
+    }
+    if m := MaskAuthToken("2abc123456789wxyz"); m != "2abcâ€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢wxyz" {
+        t.Fatalf("MaskAuthToken = %q, harap %q", m, "2abcâ€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢wxyz")
+    }
+}
+
+func TestConfigureNgrokAuthTokenWritesPortableConfigAndMasksStatus(t *testing.T) {
+    tmp := t.TempDir()
+    binDir := filepath.Join(tmp, "bin")
+    logsDir := filepath.Join(tmp, "logs")
+    etcDir := filepath.Join(tmp, "etc")
+
+    mgr := NewManager(binDir, logsDir)
+    mgr.SetEtcDir(etcDir)
+    if err := mgr.SetProvider(ProviderNgrok); err != nil {
+        t.Fatalf("SetProvider gagal: %v", err)
+    }
+
+    const token1 = "2abcFIRST_SECRET_TOKEN_1111"
+    const token2 = "2xyzSECOND_SECRET_TOKEN_9999"
+
+    if err := mgr.ConfigureNgrokAuthToken(token1); err != nil {
+        t.Fatalf("ConfigureNgrokAuthToken pertama gagal: %v", err)
+    }
+    // Pastikan pembaruan ulang token (atomic overwrite di Windows) juga berhasil.
+    if err := mgr.ConfigureNgrokAuthToken(token2); err != nil {
+        t.Fatalf("ConfigureNgrokAuthToken kedua gagal: %v", err)
+    }
+
+    cfgPath := mgr.ManagedNgrokConfigPath()
+    rawCfg, err := os.ReadFile(cfgPath)
+    if err != nil {
+        t.Fatalf("gagal membaca ngrok.yml: %v", err)
+    }
+    yamlStr := string(rawCfg)
+    for _, want := range []string{
+        `version: "3"`,
+        `agent:`,
+        `  authtoken: "` + token2 + `"`,
+        `  web_addr: false`,
+    } {
+        if !strings.Contains(yamlStr, want) {
+            t.Fatalf("ngrok.yml tidak memuat %q:\n%s", want, yamlStr)
+        }
+    }
+
+    st := mgr.Status()
+    if !st.NgrokAuthConfigured || st.NgrokAuthMasked != "2xyzâ€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢9999" {
+        t.Fatalf("Status auth ngrok tidak sesuai: %+v", st)
+    }
+    stJSON, err := json.Marshal(st)
+    if err != nil {
+        t.Fatalf("json.Marshal(Status) gagal: %v", err)
+    }
+    if strings.Contains(string(stJSON), token2) || strings.Contains(string(stJSON), token1) {
+        t.Fatalf("Status JSON TIDAK BOLEH memuat raw token: %s", string(stJSON))
+    }
+
+    // Simulasi restart aplikasi: Manager baru harus mendeteksi ngrok.yml secara lazy.
+    restartedMgr := NewManager(binDir, logsDir)
+    restartedMgr.SetEtcDir(etcDir)
+    restartedSt := restartedMgr.Status()
+    if !restartedSt.NgrokAuthConfigured || restartedSt.NgrokAuthMasked != "2xyzâ€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢9999" {
+        t.Fatalf("Status setelah restart tidak memulihkan status auth ngrok: %+v", restartedSt)
+    }
+}
+
+func buildTestZipPayload(t *testing.T, entryName string, content []byte) []byte {
+    t.Helper()
+    var buf bytes.Buffer
+    zw := zip.NewWriter(&buf)
+    w, err := zw.Create(entryName)
+    if err != nil {
+        t.Fatalf("gagal membuat entri zip %q: %v", entryName, err)
+    }
+    if _, err := w.Write(content); err != nil {
+        t.Fatalf("gagal menulis isi zip: %v", err)
+    }
+    if err := zw.Close(); err != nil {
+        t.Fatalf("gagal menutup zip writer: %v", err)
+    }
+    return buf.Bytes()
+}
+
+func TestDownloadNgrokExtractsValidPEFromZip(t *testing.T) {
+    exePayload := append([]byte{'M', 'Z'}, bytes.Repeat([]byte{'N'}, 4094)...)
+    zipBytes := buildTestZipPayload(t, "ngrok.exe", exePayload)
+
+    srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        w.Header().Set("Content-Type", "application/zip")
+        w.WriteHeader(http.StatusOK)
+        _, _ = w.Write(zipBytes)
+    }))
+    defer srv.Close()
+
+    tmp := t.TempDir()
+    mgr := NewManager(filepath.Join(tmp, "bin"), filepath.Join(tmp, "logs"))
+    mgr.SetEtcDir(filepath.Join(tmp, "etc"))
+    _ = mgr.SetProvider(ProviderNgrok)
+    mgr.ngrokDownloadURL = srv.URL
+    mgr.httpClient = srv.Client()
+    mgr.minBinaryBytes = 1024
+
+    var stages []string
+    var lastProg DownloadProgress
+    var mu sync.Mutex
+    mgr.SetCallbacks(nil, func(p DownloadProgress) {
+        mu.Lock()
+        stages = append(stages, p.Stage)
+        lastProg = p
+        mu.Unlock()
+    })
+
+    dst, err := mgr.DownloadNgrok(context.Background())
+    if err != nil {
+        t.Fatalf("DownloadNgrok gagal: %v", err)
+    }
+    if dst != mgr.ManagedNgrokBinaryPath() {
+        t.Fatalf("dst = %q, harap %q", dst, mgr.ManagedNgrokBinaryPath())
+    }
+
+    extracted, err := os.ReadFile(dst)
+    if err != nil || !bytes.Equal(extracted, exePayload) {
+        t.Fatalf("binary ngrok.exe hasil ekstraksi tidak cocok (err=%v, len=%d)", err, len(extracted))
+    }
+
+    entries, err := os.ReadDir(filepath.Dir(dst))
+    if err != nil {
+        t.Fatalf("gagal membaca folder ngrok: %v", err)
+    }
+    for _, e := range entries {
+        if strings.HasSuffix(e.Name(), ".tmp") {
+            t.Fatalf("file sementara tertinggal di folder ngrok: %s", e.Name())
+        }
+    }
+
+    st := mgr.Status()
+    if !st.NgrokInstalled || !st.Installed || st.NgrokBinaryPath != dst {
+        t.Fatalf("Status setelah DownloadNgrok tidak sesuai: %+v", st)
+    }
+
+    mu.Lock()
+    defer mu.Unlock()
+    if lastProg.Provider != ProviderNgrok || lastProg.Stage != "ready" || lastProg.Percent != 100 {
+        t.Fatalf("progres akhir DownloadNgrok tidak sesuai: %+v (stages=%v)", lastProg, stages)
+    }
+}
+
+func TestManagerNgrokStartStopCapturesURLAndRedactsAuthToken(t *testing.T) {
+    tmp := t.TempDir()
+    binDir := filepath.Join(tmp, "bin")
+    logsDir := filepath.Join(tmp, "logs")
+    etcDir := filepath.Join(tmp, "etc")
+
+    stubNgrok := filepath.Join(binDir, "ngrok", "ngrok.exe")
+    if err := os.MkdirAll(filepath.Dir(stubNgrok), 0o755); err != nil {
+        t.Fatalf("gagal membuat folder stub ngrok: %v", err)
+    }
+    if err := os.WriteFile(stubNgrok, []byte("MZ-ngrok-stub"), 0o644); err != nil {
+        t.Fatalf("gagal menulis stub ngrok.exe: %v", err)
+    }
+
+    const secretToken = "2ngrokSECRET_REDACT_CHECK_8899"
+    mgr := NewManager(binDir, logsDir)
+    mgr.SetEtcDir(etcDir)
+    mgr.startTimeout = 8 * time.Second
+    if err := mgr.ConfigureNgrokAuthToken(secretToken); err != nil {
+        t.Fatalf("ConfigureNgrokAuthToken gagal: %v", err)
+    }
+
+    mgr.buildCmd = func(_ string, opts StartOptions) *exec.Cmd {
+        if opts.Provider != ProviderNgrok {
+            t.Errorf("opts.Provider = %q, harap %q", opts.Provider, ProviderNgrok)
+        }
+        script := "echo lvl=warn msg=\"auth check " + secretToken + " see https://dashboard.ngrok.com/get-started\" & " +
+            "echo lvl=info msg=\"started tunnel\" url=https://demo-1234.ngrok-free.app & " +
+            "ping -n 20 127.0.0.1 >nul"
+        cmd := exec.Command("cmd.exe", "/C", script)
+        cmd.SysProcAttr = &syscall.SysProcAttr{
+            HideWindow:    true,
+            CreationFlags: createNoWindowFlag,
+        }
+        return cmd
+    }
+    t.Cleanup(func() {
+        _ = mgr.StopAll()
+    })
+
+    info, err := mgr.Start(context.Background(), StartOptions{
+        Provider:   ProviderNgrok,
+        ProjectID:  "prj_ngrok",
+        Domain:     "shop.test",
+        TargetURL:  "http://127.0.0.1:80",
+        OriginHost: "shop.test",
+        HTTPPort:   80,
+    })
+    if err != nil {
+        t.Fatalf("Manager.Start(ngrok) gagal: %v", err)
+    }
+    if info.Provider != ProviderNgrok || info.PublicURL != "https://demo-1234.ngrok-free.app" || !info.Running {
+        t.Fatalf("TunnelInfo ngrok tidak sesuai: %+v", info)
+    }
+
+    if err := mgr.Stop("prj_ngrok"); err != nil {
+        t.Fatalf("Manager.Stop(prj_ngrok) gagal: %v", err)
+    }
+    if st := mgr.Status(); st.ActiveCount != 0 {
+        t.Fatalf("ActiveCount seharusnya 0 setelah Stop, dapat %d", st.ActiveCount)
+    }
+
+    logBytes, err := os.ReadFile(filepath.Join(logsDir, "ngrok.log"))
+    if err != nil {
+        t.Fatalf("gagal membaca ngrok.log: %v", err)
+    }
+    logText := string(logBytes)
+    if strings.Contains(logText, secretToken) {
+        t.Fatalf("ngrok.log membocorkan raw authtoken: %s", logText)
+    }
+    if !strings.Contains(logText, "[REDACTED]") {
+        t.Fatalf("ngrok.log seharusnya memuat penanda [REDACTED]: %s", logText)
+    }
+
+    // Uji kegagalan awal: pastikan error tailSummary juga menyensor raw authtoken.
+    mgr.buildCmd = func(_ string, _ StartOptions) *exec.Cmd {
+        cmd := exec.Command("cmd.exe", "/C", "echo fatal token="+secretToken+" rejected & exit /B 1")
+        cmd.SysProcAttr = &syscall.SysProcAttr{
+            HideWindow:    true,
+            CreationFlags: createNoWindowFlag,
+        }
+        return cmd
+    }
+    _, failErr := mgr.Start(context.Background(), StartOptions{
+        Provider:  ProviderNgrok,
+        ProjectID: "prj_ngrok_fail",
+        Domain:    "fail.test",
+        TargetURL: "http://127.0.0.1:80",
+    })
+    if failErr == nil {
+        t.Fatalf("Start seharusnya gagal ketika proses berhenti lebih awal")
+    }
+    if strings.Contains(failErr.Error(), secretToken) || !strings.Contains(failErr.Error(), "[REDACTED]") {
+        t.Fatalf("pesan error tailSummary tidak menyensor token: %v", failErr)
+    }
+}
+
+func TestManagerRejectsInvalidOriginHostAndHidesPendingTunnelURL(t *testing.T) {
+    tmp := t.TempDir()
+    mgr := NewManager(filepath.Join(tmp, "bin"), filepath.Join(tmp, "logs"))
+
+    if _, err := mgr.Start(context.Background(), StartOptions{
+        ProjectID:  "prj_flag_inject",
+        Domain:     "app.test",
+        TargetURL:  "http://127.0.0.1:80",
+        OriginHost: "--malicious-flag",
+    }); err == nil {
+        t.Fatalf("Start seharusnya menolak OriginHost yang diawali tanda minus")
+    }
+
+    mgr.mu.Lock()
+    mgr.tunnels["prj_pending"] = &activeTunnel{
+        info: TunnelInfo{
+            Provider:  ProviderCloudflare,
+            ProjectID: "prj_pending",
+            Domain:    "pending.test",
+            PublicURL: "",
+            Running:   true,
+        },
+        done: make(chan struct{}),
+    }
+    mgr.mu.Unlock()
+
+    if st := mgr.Status(); st.ActiveCount != 0 || len(st.Tunnels) != 0 {
+        t.Fatalf("Status() tidak boleh mengekspos tunnel sebelum PublicURL terbentuk, dapat: %+v", st)
+    }
+}
+

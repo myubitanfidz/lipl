@@ -27,6 +27,7 @@ export namespace config {
 	    phpPoolWorkers: number;
 	    syncUserPath: boolean;
 	    minimizeToTray: boolean;
+	    shareProvider: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppConfig(source);
@@ -42,6 +43,7 @@ export namespace config {
 	        this.phpPoolWorkers = source["phpPoolWorkers"];
 	        this.syncUserPath = source["syncUserPath"];
 	        this.minimizeToTray = source["minimizeToTray"];
+	        this.shareProvider = source["shareProvider"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -637,6 +639,7 @@ export namespace share {
 	export class TunnelInfo {
 	    projectId: string;
 	    domain: string;
+	    provider: string;
 	    publicUrl: string;
 	    targetUrl: string;
 	    pid: number;
@@ -653,6 +656,7 @@ export namespace share {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectId = source["projectId"];
 	        this.domain = source["domain"];
+	        this.provider = source["provider"];
 	        this.publicUrl = source["publicUrl"];
 	        this.targetUrl = source["targetUrl"];
 	        this.pid = source["pid"];
@@ -680,8 +684,16 @@ export namespace share {
 		}
 	}
 	export class Status {
+	    provider: string;
 	    installed: boolean;
 	    binaryPath: string;
+	    cloudflareInstalled: boolean;
+	    cloudflareBinaryPath: string;
+	    ngrokInstalled: boolean;
+	    ngrokBinaryPath: string;
+	    ngrokConfigPath: string;
+	    ngrokAuthConfigured: boolean;
+	    ngrokAuthMasked?: string;
 	    activeCount: number;
 	    tunnels: TunnelInfo[];
 	
@@ -691,8 +703,16 @@ export namespace share {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.provider = source["provider"];
 	        this.installed = source["installed"];
 	        this.binaryPath = source["binaryPath"];
+	        this.cloudflareInstalled = source["cloudflareInstalled"];
+	        this.cloudflareBinaryPath = source["cloudflareBinaryPath"];
+	        this.ngrokInstalled = source["ngrokInstalled"];
+	        this.ngrokBinaryPath = source["ngrokBinaryPath"];
+	        this.ngrokConfigPath = source["ngrokConfigPath"];
+	        this.ngrokAuthConfigured = source["ngrokAuthConfigured"];
+	        this.ngrokAuthMasked = source["ngrokAuthMasked"];
 	        this.activeCount = source["activeCount"];
 	        this.tunnels = this.convertValues(source["tunnels"], TunnelInfo);
 	    }

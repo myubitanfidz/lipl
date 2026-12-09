@@ -18,6 +18,8 @@ export function CreateDatabase(arg1:string):Promise<void>;
 
 export function DownloadCloudflared():Promise<share.Status>;
 
+export function DownloadNgrok():Promise<share.Status>;
+
 export function DropDatabase(arg1:string):Promise<void>;
 
 export function ExportDatabaseSQL(arg1:string,arg2:string):Promise<void>;
@@ -84,15 +86,21 @@ export function RunFirstTimeSetup():Promise<setup.Report>;
 
 export function RunHealthCheck():Promise<setup.HealthReport>;
 
+export function SaveNgrokAuthToken(arg1:string):Promise<share.Status>;
+
 export function SaveSQLFileDialog(arg1:string):Promise<string>;
 
 export function SetMinimizeToTray(arg1:boolean):Promise<void>;
+
+export function SetShareProvider(arg1:string):Promise<share.Status>;
 
 export function ShowWindow():Promise<void>;
 
 export function StartAllServices():Promise<main.ActionResult>;
 
 export function StartProjectShare(arg1:string):Promise<share.TunnelInfo>;
+
+export function StartProjectShareWithProvider(arg1:string,arg2:string):Promise<share.TunnelInfo>;
 
 export function StartService(arg1:string):Promise<void>;
 

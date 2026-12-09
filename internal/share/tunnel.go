@@ -3,12 +3,14 @@
 package share
 
 import (
+    "archive/zip"
     "bufio"
     "context"
     "errors"
     "fmt"
     "io"
     "net/http"
+    "net/url"
     "os"
     "os/exec"
     "path/filepath"
@@ -23,32 +25,47 @@ import (
 )
 
 const (
+    ProviderCloudflare = "cloudflare"
+    ProviderNgrok      = "ngrok"
+
     // CloudflaredDownloadURL adalah rilis resmi Windows 64-bit dari repositori cloudflare/cloudflared.
     CloudflaredDownloadURL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+    // NgrokDownloadURL adalah arsip zip resmi Windows 64-bit untuk ngrok v3 stable.
+    NgrokDownloadURL = "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip"
 
-    createNoWindowFlag  uint32 = 0x08000000
-    defaultStartTimeout        = 25 * time.Second
-    defaultStopTimeout         = 5 * time.Second
-    downloadTimeout            = 5 * time.Minute
-    minValidBinaryBytes        = 1024 * 1024 // Pastikan hasil unduhan bukan halaman error HTML kecil
-    maxScannerLineBytes        = 256 * 1024
-    maxTailLines               = 8
-    binaryMissCacheTTL         = 30 * time.Second
+    createNoWindowFlag      uint32 = 0x08000000
+    defaultStartTimeout            = 25 * time.Second
+    defaultStopTimeout             = 5 * time.Second
+    downloadTimeout                = 5 * time.Minute
+    minValidBinaryBytes            = 1024 * 1024 // Pastikan hasil unduhan bukan halaman error HTML kecil
+    maxExtractedBinaryBytes        = 128 * 1024 * 1024
+    maxDownloadArchiveBytes        = 160 * 1024 * 1024
+    maxScannerLineBytes            = 256 * 1024
+    maxTailLines                   = 8
+    binaryMissCacheTTL             = 30 * time.Second
 )
 
-var tryCloudflareURLPattern = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
+var (
+    tryCloudflareURLPattern = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
+    ngrokURLPattern         = regexp.MustCompile(`https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ngrok(?:-free)?\.(?:app|dev|io)\b`)
+    ngrokAuthTokenPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+    originHostPattern       = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$`)
+)
 
-// StartOptions mendefinisikan target origin lokal yang akan dibagikan melalui Quick Tunnel.
+// StartOptions mendefinisikan target origin lokal yang akan dibagikan melalui tunnel publik.
 type StartOptions struct {
+    Provider   string
     ProjectID  string
     Domain     string
     TargetURL  string
     OriginHost string
+    HTTPPort   int
     UseHTTPS   bool
 }
 
 // TunnelInfo merangkum satu sesi tunnel aktif untuk ditampilkan pada kartu proyek.
 type TunnelInfo struct {
+    Provider  string    `json:"provider"`
     ProjectID string    `json:"projectId"`
     Domain    string    `json:"domain"`
     PublicURL string    `json:"publicUrl"`
@@ -59,19 +76,29 @@ type TunnelInfo struct {
     LastError string    `json:"lastError,omitempty"`
 }
 
-// Status merangkum ketersediaan binary cloudflared dan daftar tunnel aktif saat ini.
+// Status merangkum ketersediaan binary penyedia tunnel dan daftar tunnel aktif saat ini.
 type Status struct {
-    Installed   bool         `json:"installed"`
-    BinaryPath  string       `json:"binaryPath"`
-    ActiveCount int          `json:"activeCount"`
-    Tunnels     []TunnelInfo `json:"tunnels"`
+    Provider             string       `json:"provider"`
+    Installed            bool         `json:"installed"`
+    BinaryPath           string       `json:"binaryPath"`
+    CloudflareInstalled  bool         `json:"cloudflareInstalled"`
+    CloudflareBinaryPath string       `json:"cloudflareBinaryPath"`
+    NgrokInstalled       bool         `json:"ngrokInstalled"`
+    NgrokBinaryPath      string       `json:"ngrokBinaryPath"`
+    NgrokConfigPath      string       `json:"ngrokConfigPath"`
+    NgrokAuthConfigured  bool         `json:"ngrokAuthConfigured"`
+    NgrokAuthMasked      string       `json:"ngrokAuthMasked,omitempty"`
+    ActiveCount          int          `json:"activeCount"`
+    Tunnels              []TunnelInfo `json:"tunnels"`
 }
 
-// DownloadProgress merangkum progres unduhan binary cloudflared untuk UI.
+// DownloadProgress merangkum progres unduhan/ekstraksi binary tunnel untuk UI.
 type DownloadProgress struct {
-    Downloaded int64 `json:"downloaded"`
-    Total      int64 `json:"total"`
-    Percent    int   `json:"percent"`
+    Provider   string `json:"provider"`
+    Stage      string `json:"stage,omitempty"`
+    Downloaded int64  `json:"downloaded"`
+    Total      int64  `json:"total"`
+    Percent    int    `json:"percent"`
 }
 
 type activeTunnel struct {
@@ -82,41 +109,89 @@ type activeTunnel struct {
     tailMu    sync.Mutex
 }
 
-// Manager mengelola banyak sesi Cloudflare Quick Tunnel (maksimal satu per proyek)
+// Manager mengelola sesi tunnel multi-provider (Cloudflare Quick Tunnel dan ngrok)
 // secara aman terhadap konkurensi dan bebas proses yatim.
 type Manager struct {
-    binDir          string
-    logsDir         string
-    startTimeout    time.Duration
-    downloadURL     string
-    httpClient      *http.Client
-    minBinaryBytes  int64
-    mu              sync.Mutex
-    tunnels         map[string]*activeTunnel
-    starting        map[string]struct{}
-    buildCmd        func(binary string, opts StartOptions) *exec.Cmd
-    binCacheMu      sync.Mutex
-    cachedBinPath   string
-    cachedMissUntil time.Time
-    cbMu            sync.RWMutex
-    onStatusChange  func(Status)
-    onDownloadProg  func(DownloadProgress)
+    binDir             string
+    logsDir            string
+    etcDir             string
+    provider           string
+    startTimeout       time.Duration
+    downloadURL        string
+    ngrokDownloadURL   string
+    httpClient         *http.Client
+    minBinaryBytes     int64
+    mu                 sync.Mutex
+    tunnels            map[string]*activeTunnel
+    starting           map[string]struct{}
+    ngrokToken         string
+    ngrokTokenMasked   string
+    buildCmd           func(binary string, opts StartOptions) *exec.Cmd
+    binCacheMu         sync.Mutex
+    cachedBinPath      string
+    cachedMissUntil    time.Time
+    cachedNgrokBinPath string
+    cbMu               sync.RWMutex
+    onStatusChange     func(Status)
+    onDownloadProg     func(DownloadProgress)
 }
 
-// NewManager membuat pengelola tunnel yang mencari cloudflared di runtime/bin atau PATH.
+// NewManager membuat pengelola tunnel portabel berbasis runtime/bin dan runtime/etc.
 func NewManager(binDir string, logsDir string) *Manager {
     m := &Manager{
-        binDir:         binDir,
-        logsDir:        logsDir,
-        startTimeout:   defaultStartTimeout,
-        downloadURL:    CloudflaredDownloadURL,
-        httpClient:     http.DefaultClient,
-        minBinaryBytes: minValidBinaryBytes,
-        tunnels:        make(map[string]*activeTunnel),
-        starting:       make(map[string]struct{}),
+        binDir:           binDir,
+        logsDir:          logsDir,
+        etcDir:           filepath.Join(filepath.Dir(binDir), "etc"),
+        provider:         ProviderCloudflare,
+        startTimeout:     defaultStartTimeout,
+        downloadURL:      CloudflaredDownloadURL,
+        ngrokDownloadURL: NgrokDownloadURL,
+        httpClient:       http.DefaultClient,
+        minBinaryBytes:   minValidBinaryBytes,
+        tunnels:          make(map[string]*activeTunnel),
+        starting:         make(map[string]struct{}),
     }
-    m.buildCmd = defaultTunnelCommand
+    m.buildCmd = m.defaultCommand
     return m
+}
+
+// SetEtcDir menentukan direktori runtime/etc portabel tempat menyimpan konfigurasi ngrok.yml.
+func (m *Manager) SetEtcDir(etcDir string) {
+    cleaned := strings.TrimSpace(etcDir)
+    if cleaned == "" {
+        return
+    }
+    m.mu.Lock()
+    if m.etcDir != cleaned {
+        m.etcDir = cleaned
+        m.ngrokToken = ""
+        m.ngrokTokenMasked = ""
+    }
+    m.mu.Unlock()
+}
+
+// Provider mengembalikan penyedia tunnel aktif saat ini (cloudflare atau ngrok).
+func (m *Manager) Provider() string {
+    m.mu.Lock()
+    p := m.provider
+    m.mu.Unlock()
+    if p == "" {
+        return ProviderCloudflare
+    }
+    return p
+}
+
+// SetProvider memvalidasi dan mengubah penyedia tunnel default pada Manager.
+func (m *Manager) SetProvider(provider string) error {
+    norm, err := NormalizeProvider(provider)
+    if err != nil {
+        return err
+    }
+    m.mu.Lock()
+    m.provider = norm
+    m.mu.Unlock()
+    m.emitStatusChange()
+    return nil
 }
 
 // SetCallbacks mendaftarkan callback opsional untuk perubahan status tunnel dan progres unduhan.
@@ -145,9 +220,60 @@ func (m *Manager) emitDownloadProgress(p DownloadProgress) {
     }
 }
 
+// NormalizeProvider menormalkan nama penyedia tunnel menjadi cloudflare atau ngrok.
+func NormalizeProvider(raw string) (string, error) {
+    cleaned := strings.ToLower(strings.TrimSpace(raw))
+    switch cleaned {
+    case "", ProviderCloudflare:
+        return ProviderCloudflare, nil
+    case ProviderNgrok:
+        return ProviderNgrok, nil
+    default:
+        return "", fmt.Errorf("penyedia tunnel %q tidak didukung (pilih %q atau %q)", raw, ProviderCloudflare, ProviderNgrok)
+    }
+}
+
+// ValidateNgrokAuthToken memvalidasi format authtoken ngrok untuk mencegah injeksi YAML atau argumen CLI.
+func ValidateNgrokAuthToken(raw string) (string, error) {
+    cleaned := strings.TrimSpace(raw)
+    if cleaned == "" {
+        return "", errors.New("authtoken ngrok tidak boleh kosong")
+    }
+    if len(cleaned) < 16 || len(cleaned) > 256 {
+        return "", errors.New("panjang authtoken ngrok harus di antara 16 hingga 256 karakter")
+    }
+    if !ngrokAuthTokenPattern.MatchString(cleaned) {
+        return "", errors.New("authtoken ngrok mengandung karakter tidak valid")
+    }
+    return cleaned, nil
+}
+
+// MaskAuthToken menyamarkan bagian tengah token agar aman ditampilkan pada antarmuka pengguna.
+func MaskAuthToken(raw string) string {
+    trimmed := strings.TrimSpace(raw)
+    if trimmed == "" {
+        return ""
+    }
+    runes := []rune(trimmed)
+    if len(runes) <= 8 {
+        return "â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+    }
+    return string(runes[:4]) + "â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" + string(runes[len(runes)-4:])
+}
+
 // ExtractTryCloudflareURL mengambil URL publik trycloudflare.com pertama dari baris log cloudflared.
 func ExtractTryCloudflareURL(line string) (string, bool) {
     match := tryCloudflareURLPattern.FindString(strings.ToLower(line))
+    if match == "" {
+        return "", false
+    }
+    return match, true
+}
+
+// ExtractNgrokURL mengambil URL endpoint publik ngrok (.ngrok-free.app/.dev/.io, .ngrok.app/.dev/.io)
+// tanpa pernah mencocokkan tautan dokumentasi atau error di ngrok.com.
+func ExtractNgrokURL(line string) (string, bool) {
+    match := ngrokURLPattern.FindString(strings.ToLower(line))
     if match == "" {
         return "", false
     }
@@ -172,6 +298,28 @@ func BuildTunnelArgs(opts StartOptions) []string {
         }
         args = append(args, "--no-tls-verify")
     }
+    return args
+}
+
+// BuildNgrokArgs menyusun argumen CLI ngrok v3 portabel dengan file konfigurasi terisolasi dan Host header vhost.
+func BuildNgrokArgs(opts StartOptions, configPath string) []string {
+    target := strings.TrimSpace(opts.TargetURL)
+    if target == "" && opts.HTTPPort > 0 {
+        target = fmt.Sprintf("http://127.0.0.1:%d", opts.HTTPPort)
+    }
+    hostHeader := strings.TrimSpace(opts.OriginHost)
+    if hostHeader == "" && opts.HTTPPort > 0 {
+        hostHeader = fmt.Sprintf("127.0.0.1:%d", opts.HTTPPort)
+    }
+
+    args := []string{"http"}
+    if strings.TrimSpace(configPath) != "" {
+        args = append(args, "--config", strings.TrimSpace(configPath))
+    }
+    if hostHeader != "" {
+        args = append(args, "--host-header="+hostHeader)
+    }
+    args = append(args, "--log=stdout", "--log-format=logfmt", target)
     return args
 }
 
@@ -226,14 +374,191 @@ func (m *Manager) setCachedBinary(path string) {
     m.binCacheMu.Unlock()
 }
 
-// Status mengembalikan ketersediaan binary cloudflared dan seluruh sesi tunnel yang sedang aktif.
-func (m *Manager) Status() Status {
-    binPath := m.FindBinary()
+// ManagedNgrokBinaryPath mengembalikan lokasi simpan portabel untuk ngrok.exe di runtime/bin/ngrok.
+func (m *Manager) ManagedNgrokBinaryPath() string {
+    return filepath.Join(m.binDir, "ngrok", "ngrok.exe")
+}
+
+// FindNgrokBinary mencari ngrok.exe khusus di direktori portabel runtime/bin tanpa menyentuh PATH sistem
+// agar tidak pernah bentrok dengan instalasi ngrok global versi lama atau mengotori direktori pengguna.
+func (m *Manager) FindNgrokBinary() string {
+    m.binCacheMu.Lock()
+    cached := m.cachedNgrokBinPath
+    m.binCacheMu.Unlock()
+
+    if cached != "" && fileExists(cached) {
+        return cached
+    }
+
+    candidates := []string{
+        m.ManagedNgrokBinaryPath(),
+        filepath.Join(m.binDir, "ngrok.exe"),
+    }
+    for _, candidate := range candidates {
+        if fileExists(candidate) {
+            m.setCachedNgrokBinary(candidate)
+            return candidate
+        }
+    }
+
+    m.setCachedNgrokBinary("")
+    return ""
+}
+
+func (m *Manager) setCachedNgrokBinary(path string) {
+    m.binCacheMu.Lock()
+    m.cachedNgrokBinPath = path
+    m.binCacheMu.Unlock()
+}
+
+// ManagedNgrokConfigPath mengembalikan path file konfigurasi ngrok portabel di runtime/etc/ngrok/ngrok.yml.
+func (m *Manager) ManagedNgrokConfigPath() string {
+    m.mu.Lock()
+    etcDir := m.etcDir
+    m.mu.Unlock()
+    if strings.TrimSpace(etcDir) == "" {
+        etcDir = filepath.Join(filepath.Dir(m.binDir), "etc")
+    }
+    return filepath.Join(etcDir, "ngrok", "ngrok.yml")
+}
+
+// ConfigureNgrokAuthToken memvalidasi authtoken dan menulis runtime/etc/ngrok/ngrok.yml secara atomik.
+func (m *Manager) ConfigureNgrokAuthToken(rawToken string) error {
+    validToken, err := ValidateNgrokAuthToken(rawToken)
+    if err != nil {
+        return err
+    }
+
+    cfgPath := m.ManagedNgrokConfigPath()
+    cfgDir := filepath.Dir(cfgPath)
+    if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+        return fmt.Errorf("gagal membuat direktori konfigurasi ngrok: %w", err)
+    }
+
+    content := fmt.Sprintf("version: \"3\"\nagent:\n  authtoken: %q\n  web_addr: false\n", validToken)
+
+    tmpFile, err := os.CreateTemp(cfgDir, "ngrok-*.yml.tmp")
+    if err != nil {
+        return fmt.Errorf("gagal membuat file sementara konfigurasi ngrok: %w", err)
+    }
+    tmpPath := tmpFile.Name()
+    renamed := false
+    defer func() {
+        if !renamed {
+            _ = os.Remove(tmpPath)
+        }
+    }()
+
+    if err := tmpFile.Chmod(0o600); err != nil {
+        _ = tmpFile.Close()
+        return fmt.Errorf("gagal mengatur izin file konfigurasi ngrok: %w", err)
+    }
+    if _, err := tmpFile.WriteString(content); err != nil {
+        _ = tmpFile.Close()
+        return fmt.Errorf("gagal menulis konfigurasi ngrok: %w", err)
+    }
+    if err := tmpFile.Close(); err != nil {
+        return fmt.Errorf("gagal menutup konfigurasi ngrok: %w", err)
+    }
+    if err := os.Rename(tmpPath, cfgPath); err != nil {
+        return fmt.Errorf("gagal menyimpan konfigurasi ngrok ke %s: %w", cfgPath, err)
+    }
+    renamed = true
+
+    masked := MaskAuthToken(validToken)
+    m.mu.Lock()
+    m.ngrokToken = validToken
+    m.ngrokTokenMasked = masked
+    m.mu.Unlock()
+
+    m.emitStatusChange()
+    return nil
+}
+
+func (m *Manager) ensureNgrokAuthLoaded() (bool, string, string) {
+    cfgPath := m.ManagedNgrokConfigPath()
+    if !fileExists(cfgPath) {
+        m.mu.Lock()
+        m.ngrokToken = ""
+        m.ngrokTokenMasked = ""
+        m.mu.Unlock()
+        return false, "", ""
+    }
 
     m.mu.Lock()
+    token := m.ngrokToken
+    masked := m.ngrokTokenMasked
+    m.mu.Unlock()
+    if masked != "" {
+        return true, masked, token
+    }
+
+    diskToken, ok := readNgrokAuthTokenFromConfig(cfgPath)
+    if !ok {
+        return false, "", ""
+    }
+    diskMasked := MaskAuthToken(diskToken)
+
+    m.mu.Lock()
+    if m.ngrokTokenMasked == "" {
+        m.ngrokToken = diskToken
+        m.ngrokTokenMasked = diskMasked
+    }
+    token = m.ngrokToken
+    masked = m.ngrokTokenMasked
+    m.mu.Unlock()
+    return masked != "", masked, token
+}
+
+func readNgrokAuthTokenFromConfig(cfgPath string) (string, bool) {
+    raw, err := os.ReadFile(cfgPath)
+    if err != nil {
+        return "", false
+    }
+    scanner := bufio.NewScanner(strings.NewReader(string(raw)))
+    for scanner.Scan() {
+        trimmed := strings.TrimSpace(scanner.Text())
+        if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+            continue
+        }
+        lower := strings.ToLower(trimmed)
+        if !strings.HasPrefix(lower, "authtoken:") {
+            continue
+        }
+        val := strings.TrimSpace(trimmed[len("authtoken:"):])
+        if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+            val = val[1 : len(val)-1]
+        }
+        validToken, err := ValidateNgrokAuthToken(val)
+        if err == nil {
+            return validToken, true
+        }
+    }
+    return "", false
+}
+
+func (m *Manager) currentNgrokToken() string {
+    m.mu.Lock()
+    t := m.ngrokToken
+    m.mu.Unlock()
+    return t
+}
+
+// Status mengembalikan ketersediaan binary penyedia tunnel, status authtoken ngrok, dan sesi tunnel aktif.
+func (m *Manager) Status() Status {
+    cfBinPath := m.FindBinary()
+    ngrokBinPath := m.FindNgrokBinary()
+    ngrokCfgPath := m.ManagedNgrokConfigPath()
+    ngrokAuthConfigured, ngrokAuthMasked, _ := m.ensureNgrokAuthLoaded()
+
+    m.mu.Lock()
+    provider := m.provider
+    if provider == "" {
+        provider = ProviderCloudflare
+    }
     tunnels := make([]TunnelInfo, 0, len(m.tunnels))
     for _, item := range m.tunnels {
-        if item.info.Running {
+        if item.info.Running && item.info.PublicURL != "" {
             tunnels = append(tunnels, item.info)
         }
     }
@@ -243,11 +568,28 @@ func (m *Manager) Status() Status {
         return tunnels[i].Domain < tunnels[j].Domain
     })
 
+    cfInstalled := cfBinPath != ""
+    ngrokInstalled := ngrokBinPath != ""
+    installed := cfInstalled
+    activeBinPath := cfBinPath
+    if provider == ProviderNgrok {
+        installed = ngrokInstalled
+        activeBinPath = ngrokBinPath
+    }
+
     return Status{
-        Installed:   binPath != "",
-        BinaryPath:  binPath,
-        ActiveCount: len(tunnels),
-        Tunnels:     tunnels,
+        Provider:             provider,
+        Installed:            installed,
+        BinaryPath:           activeBinPath,
+        CloudflareInstalled:  cfInstalled,
+        CloudflareBinaryPath: cfBinPath,
+        NgrokInstalled:       ngrokInstalled,
+        NgrokBinaryPath:      ngrokBinPath,
+        NgrokConfigPath:      ngrokCfgPath,
+        NgrokAuthConfigured:  ngrokAuthConfigured,
+        NgrokAuthMasked:      ngrokAuthMasked,
+        ActiveCount:          len(tunnels),
+        Tunnels:              tunnels,
     }
 }
 
@@ -260,45 +602,27 @@ func (m *Manager) DownloadBinary(ctx context.Context) (string, error) {
         return "", fmt.Errorf("gagal membuat folder cloudflared: %w", err)
     }
 
-    dlCtx, cancel := ensureTimeout(ctx, downloadTimeout)
-    defer cancel()
-
     dlURL := m.downloadURL
     if dlURL == "" {
         dlURL = CloudflaredDownloadURL
-    }
-    client := m.httpClient
-    if client == nil {
-        client = http.DefaultClient
     }
     minBytes := m.minBinaryBytes
     if minBytes <= 0 {
         minBytes = minValidBinaryBytes
     }
 
-    req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, dlURL, nil)
+    tmpPath, written, total, err := m.downloadToTempFile(
+        ctx,
+        dlURL,
+        dstDir,
+        "cloudflared-*.tmp",
+        ProviderCloudflare,
+        "cloudflared",
+        100,
+    )
     if err != nil {
-        return "", fmt.Errorf("gagal menyiapkan permintaan unduh cloudflared: %w", err)
+        return "", err
     }
-    req.Header.Set("User-Agent", "lipl-local-dev/1.0")
-
-    resp, err := client.Do(req)
-    if err != nil {
-        return "", fmt.Errorf("gagal mengunduh cloudflared dari GitHub: %w", err)
-    }
-    defer func() {
-        _ = resp.Body.Close()
-    }()
-
-    if resp.StatusCode != http.StatusOK {
-        return "", fmt.Errorf("server GitHub mengembalikan status HTTP %d saat mengunduh cloudflared", resp.StatusCode)
-    }
-
-    outFile, err := os.CreateTemp(dstDir, "cloudflared-*.tmp")
-    if err != nil {
-        return "", fmt.Errorf("gagal membuat file sementara di %s: %w", dstDir, err)
-    }
-    tmpPath := outFile.Name()
     renamed := false
     defer func() {
         if !renamed {
@@ -306,50 +630,6 @@ func (m *Manager) DownloadBinary(ctx context.Context) (string, error) {
         }
     }()
 
-    total := resp.ContentLength
-    var written int64
-    buf := make([]byte, 32*1024)
-    lastEmitAt := time.Time{}
-    lastPercent := -1
-
-    for {
-        n, readErr := resp.Body.Read(buf)
-        if n > 0 {
-            if _, writeErr := outFile.Write(buf[:n]); writeErr != nil {
-                _ = outFile.Close()
-                return "", fmt.Errorf("gagal menulis file unduhan cloudflared: %w", writeErr)
-            }
-            written += int64(n)
-            percent := 0
-            if total > 0 {
-                percent = int(written * 100 / total)
-                if percent > 100 {
-                    percent = 100
-                }
-            }
-            now := time.Now()
-            if lastEmitAt.IsZero() || now.Sub(lastEmitAt) >= 100*time.Millisecond || (total > 0 && percent-lastPercent >= 2) {
-                lastEmitAt = now
-                lastPercent = percent
-                m.emitDownloadProgress(DownloadProgress{
-                    Downloaded: written,
-                    Total:      total,
-                    Percent:    percent,
-                })
-            }
-        }
-        if readErr == io.EOF {
-            break
-        }
-        if readErr != nil {
-            _ = outFile.Close()
-            return "", fmt.Errorf("unduhan cloudflared terputus: %w", readErr)
-        }
-    }
-
-    if err := outFile.Close(); err != nil {
-        return "", fmt.Errorf("gagal menutup file unduhan cloudflared: %w", err)
-    }
     if written < minBytes {
         return "", fmt.Errorf("ukuran file cloudflared terlalu kecil (%d byte), unduhan kemungkinan tidak utuh", written)
     }
@@ -362,14 +642,12 @@ func (m *Manager) DownloadBinary(ctx context.Context) (string, error) {
     }
     renamed = true
 
-    finalPercent := 100
-    if total <= 0 {
-        total = written
-    }
     m.emitDownloadProgress(DownloadProgress{
+        Provider:   ProviderCloudflare,
+        Stage:      "ready",
         Downloaded: written,
         Total:      total,
-        Percent:    finalPercent,
+        Percent:    100,
     })
 
     m.setCachedBinary(dstPath)
@@ -377,12 +655,279 @@ func (m *Manager) DownloadBinary(ctx context.Context) (string, error) {
     return dstPath, nil
 }
 
-// Start menyalakan Quick Tunnel untuk satu proyek dan menunggu hingga URL publik
-// trycloudflare.com berhasil dibaca dari output cloudflared.
+// DownloadNgrok mengunduh arsip zip resmi ngrok v3 Windows amd64, mengekstrak ngrok.exe secara aman,
+// memverifikasi header PE (MZ), dan menyimpannya secara atomik ke runtime/bin/ngrok/ngrok.exe.
+func (m *Manager) DownloadNgrok(ctx context.Context) (string, error) {
+    dstPath := m.ManagedNgrokBinaryPath()
+    dstDir := filepath.Dir(dstPath)
+    if err := os.MkdirAll(dstDir, 0o755); err != nil {
+        return "", fmt.Errorf("gagal membuat folder ngrok: %w", err)
+    }
+
+    dlURL := m.ngrokDownloadURL
+    if dlURL == "" {
+        dlURL = NgrokDownloadURL
+    }
+    minBytes := m.minBinaryBytes
+    if minBytes <= 0 {
+        minBytes = minValidBinaryBytes
+    }
+
+    tmpZipPath, written, total, err := m.downloadToTempFile(
+        ctx,
+        dlURL,
+        dstDir,
+        "ngrok-*.zip.tmp",
+        ProviderNgrok,
+        "ngrok",
+        90,
+    )
+    if err != nil {
+        return "", err
+    }
+    defer func() {
+        _ = os.Remove(tmpZipPath)
+    }()
+
+    zr, err := zip.OpenReader(tmpZipPath)
+    if err != nil {
+        return "", fmt.Errorf("file unduhan ngrok bukan arsip ZIP yang valid: %w", err)
+    }
+    zrClosed := false
+    defer func() {
+        if !zrClosed {
+            _ = zr.Close()
+        }
+    }()
+
+    var targetEntry *zip.File
+    for _, entry := range zr.File {
+        slashName := filepath.ToSlash(entry.Name)
+        if strings.Contains(slashName, "..") || strings.Contains(entry.Name, "..") {
+            return "", fmt.Errorf("arsip zip ngrok mengandung path tidak aman: %q", entry.Name)
+        }
+        info := entry.FileInfo()
+        if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+            continue
+        }
+        if strings.EqualFold(filepath.Base(slashName), "ngrok.exe") {
+            targetEntry = entry
+            break
+        }
+    }
+    if targetEntry == nil {
+        return "", errors.New("ngrok.exe tidak ditemukan di dalam arsip ZIP unduhan")
+    }
+
+    m.emitDownloadProgress(DownloadProgress{
+        Provider:   ProviderNgrok,
+        Stage:      "extracting",
+        Downloaded: written,
+        Total:      total,
+        Percent:    95,
+    })
+
+    rc, err := targetEntry.Open()
+    if err != nil {
+        return "", fmt.Errorf("gagal membuka entri ngrok.exe dari arsip ZIP: %w", err)
+    }
+
+    exeFile, err := os.CreateTemp(dstDir, "ngrok-*.exe.tmp")
+    if err != nil {
+        _ = rc.Close()
+        return "", fmt.Errorf("gagal membuat file sementara ekstraksi ngrok: %w", err)
+    }
+    tmpExePath := exeFile.Name()
+    exeRenamed := false
+    defer func() {
+        if !exeRenamed {
+            _ = os.Remove(tmpExePath)
+        }
+    }()
+
+    extractedBytes, copyErr := io.Copy(exeFile, io.LimitReader(rc, maxExtractedBinaryBytes+1))
+    _ = rc.Close()
+    _ = zr.Close()
+    zrClosed = true
+
+    if copyErr != nil {
+        _ = exeFile.Close()
+        return "", fmt.Errorf("gagal mengekstrak ngrok.exe: %w", copyErr)
+    }
+    if err := exeFile.Close(); err != nil {
+        return "", fmt.Errorf("gagal menutup file hasil ekstraksi ngrok.exe: %w", err)
+    }
+
+    if extractedBytes > maxExtractedBinaryBytes {
+        return "", fmt.Errorf("ukuran ngrok.exe melebihi batas aman (%d byte)", maxExtractedBinaryBytes)
+    }
+    if extractedBytes < minBytes {
+        return "", fmt.Errorf("ukuran file ngrok.exe terlalu kecil (%d byte), unduhan kemungkinan tidak utuh", extractedBytes)
+    }
+    if !hasWindowsPEHeader(tmpExePath) {
+        return "", errors.New("file ngrok.exe hasil ekstraksi bukan executable Windows yang valid")
+    }
+
+    if err := os.Rename(tmpExePath, dstPath); err != nil {
+        return "", fmt.Errorf("gagal menyimpan ngrok.exe ke %s: %w", dstPath, err)
+    }
+    exeRenamed = true
+
+    m.emitDownloadProgress(DownloadProgress{
+        Provider:   ProviderNgrok,
+        Stage:      "ready",
+        Downloaded: written,
+        Total:      total,
+        Percent:    100,
+    })
+
+    m.setCachedNgrokBinary(dstPath)
+    m.emitStatusChange()
+    return dstPath, nil
+}
+
+func (m *Manager) downloadToTempFile(
+    ctx context.Context,
+    dlURL string,
+    dstDir string,
+    tempPattern string,
+    provider string,
+    label string,
+    maxPercent int,
+) (string, int64, int64, error) {
+    dlCtx, cancel := ensureTimeout(ctx, downloadTimeout)
+    defer cancel()
+
+    client := m.httpClient
+    if client == nil {
+        client = http.DefaultClient
+    }
+
+    req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, dlURL, nil)
+    if err != nil {
+        return "", 0, 0, fmt.Errorf("gagal menyiapkan permintaan unduh %s: %w", label, err)
+    }
+    req.Header.Set("User-Agent", "lipl-local-dev/1.0")
+
+    resp, err := client.Do(req)
+    if err != nil {
+        return "", 0, 0, fmt.Errorf("gagal mengunduh %s: %w", label, err)
+    }
+    defer func() {
+        _ = resp.Body.Close()
+    }()
+
+    if resp.StatusCode != http.StatusOK {
+        return "", 0, 0, fmt.Errorf("server unduhan %s mengembalikan status HTTP %d", label, resp.StatusCode)
+    }
+
+    outFile, err := os.CreateTemp(dstDir, tempPattern)
+    if err != nil {
+        return "", 0, 0, fmt.Errorf("gagal membuat file sementara di %s: %w", dstDir, err)
+    }
+    tmpPath := outFile.Name()
+    keepTmp := false
+    defer func() {
+        if !keepTmp {
+            _ = os.Remove(tmpPath)
+        }
+    }()
+
+    total := resp.ContentLength
+    limitedBody := io.LimitReader(resp.Body, maxDownloadArchiveBytes+1)
+    var written int64
+    buf := make([]byte, 32*1024)
+    lastEmitAt := time.Time{}
+    lastPercent := -1
+
+    for {
+        n, readErr := limitedBody.Read(buf)
+        if n > 0 {
+            written += int64(n)
+            if written > maxDownloadArchiveBytes {
+                _ = outFile.Close()
+                return "", 0, 0, fmt.Errorf("ukuran unduhan %s melebihi batas aman (%d byte)", label, maxDownloadArchiveBytes)
+            }
+            if _, writeErr := outFile.Write(buf[:n]); writeErr != nil {
+                _ = outFile.Close()
+                return "", 0, 0, fmt.Errorf("gagal menulis unduhan %s: %w", label, writeErr)
+            }
+            percent := 0
+            if total > 0 {
+                percent = int(written * int64(maxPercent) / total)
+                if percent > maxPercent {
+                    percent = maxPercent
+                }
+            }
+            now := time.Now()
+            if lastEmitAt.IsZero() || now.Sub(lastEmitAt) >= 100*time.Millisecond || (total > 0 && percent-lastPercent >= 2) {
+                lastEmitAt = now
+                lastPercent = percent
+                m.emitDownloadProgress(DownloadProgress{
+                    Provider:   provider,
+                    Stage:      "downloading",
+                    Downloaded: written,
+                    Total:      total,
+                    Percent:    percent,
+                })
+            }
+        }
+        if readErr == io.EOF {
+            break
+        }
+        if readErr != nil {
+            _ = outFile.Close()
+            return "", 0, 0, fmt.Errorf("unduhan %s terputus: %w", label, readErr)
+        }
+    }
+
+    if err := outFile.Close(); err != nil {
+        return "", 0, 0, fmt.Errorf("gagal menutup file unduhan %s: %w", label, err)
+    }
+    if total <= 0 {
+        total = written
+    }
+    keepTmp = true
+    return tmpPath, written, total, nil
+}
+
+// Start menyalakan tunnel publik untuk satu proyek menggunakan penyedia pilihan (cloudflare atau ngrok)
+// dan menunggu hingga URL publik berhasil dibaca dari output proses tunnel.
 func (m *Manager) Start(ctx context.Context, opts StartOptions) (TunnelInfo, error) {
-    if strings.TrimSpace(opts.ProjectID) == "" || strings.TrimSpace(opts.TargetURL) == "" {
+    if strings.TrimSpace(opts.ProjectID) == "" {
         return TunnelInfo{}, errors.New("ProjectID dan TargetURL wajib diisi untuk memulai tunnel")
     }
+    if strings.TrimSpace(opts.TargetURL) == "" && opts.HTTPPort > 0 {
+        opts.TargetURL = fmt.Sprintf("http://127.0.0.1:%d", opts.HTTPPort)
+    }
+    if strings.TrimSpace(opts.TargetURL) == "" {
+        return TunnelInfo{}, errors.New("ProjectID dan TargetURL wajib diisi untuk memulai tunnel")
+    }
+
+    parsedTarget, err := url.Parse(strings.TrimSpace(opts.TargetURL))
+    if err != nil || (parsedTarget.Scheme != "http" && parsedTarget.Scheme != "https") || strings.TrimSpace(parsedTarget.Host) == "" || parsedTarget.Hostname() == "" {
+        return TunnelInfo{}, fmt.Errorf("TargetURL tunnel tidak valid: %q", opts.TargetURL)
+    }
+    opts.TargetURL = parsedTarget.String()
+
+    if host := strings.TrimSpace(opts.OriginHost); host != "" {
+        if len(host) > 253 || !originHostPattern.MatchString(host) {
+            return TunnelInfo{}, fmt.Errorf("OriginHost tunnel tidak valid: %q", opts.OriginHost)
+        }
+        opts.OriginHost = host
+    } else {
+        opts.OriginHost = ""
+    }
+
+    provider := m.Provider()
+    if strings.TrimSpace(opts.Provider) != "" {
+        normProvider, normErr := NormalizeProvider(opts.Provider)
+        if normErr != nil {
+            return TunnelInfo{}, normErr
+        }
+        provider = normProvider
+    }
+    opts.Provider = provider
 
     m.mu.Lock()
     if existing, exists := m.tunnels[opts.ProjectID]; exists && existing.info.Running {
@@ -410,12 +955,30 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (TunnelInfo, err
         m.mu.Unlock()
     }()
 
-    binPath := m.FindBinary()
-    if binPath == "" {
-        return TunnelInfo{}, errors.New("cloudflared.exe belum ditemukan; klik Unduh cloudflared Otomatis terlebih dahulu")
+    var (
+        binPath       string
+        redactToken   string
+        providerLabel = "cloudflared"
+    )
+    if provider == ProviderNgrok {
+        providerLabel = "ngrok"
+        binPath = m.FindNgrokBinary()
+        if binPath == "" {
+            return TunnelInfo{}, errors.New("ngrok.exe belum terpasang; klik Install ngrok terlebih dahulu")
+        }
+        configured, _, loadedToken := m.ensureNgrokAuthLoaded()
+        if !configured || !fileExists(m.ManagedNgrokConfigPath()) {
+            return TunnelInfo{}, errors.New("authtoken ngrok belum dikonfigurasi; simpan authtoken terlebih dahulu")
+        }
+        redactToken = loadedToken
+    } else {
+        binPath = m.FindBinary()
+        if binPath == "" {
+            return TunnelInfo{}, errors.New("cloudflared.exe belum ditemukan; klik Unduh cloudflared Otomatis terlebih dahulu")
+        }
     }
 
-    logFile, err := openTunnelLog(m.logsDir)
+    logFile, err := openProviderTunnelLog(m.logsDir, provider)
     if err != nil {
         return TunnelInfo{}, err
     }
@@ -429,13 +992,14 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (TunnelInfo, err
         _ = pw.Close()
         _ = pr.Close()
         closeQuietly(logFile)
-        return TunnelInfo{}, fmt.Errorf("gagal menjalankan cloudflared: %w", err)
+        return TunnelInfo{}, fmt.Errorf("gagal menjalankan %s: %w", providerLabel, err)
     }
 
     startedAt := time.Now().UTC()
     pid := cmd.Process.Pid
     entry := &activeTunnel{
         info: TunnelInfo{
+            Provider:  provider,
             ProjectID: opts.ProjectID,
             Domain:    opts.Domain,
             TargetURL: opts.TargetURL,
@@ -450,7 +1014,7 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (TunnelInfo, err
     urlCh := make(chan string, 1)
     readerDone := make(chan struct{})
 
-    go m.drainOutput(pr, logFile, entry, urlCh, readerDone)
+    go m.drainOutput(pr, logFile, entry, redactToken, urlCh, readerDone)
     go m.waitExit(opts.ProjectID, entry, pw, logFile, readerDone)
 
     m.mu.Lock()
@@ -472,10 +1036,13 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (TunnelInfo, err
         return result, nil
 
     case <-entry.done:
-        return TunnelInfo{}, fmt.Errorf("cloudflared berhenti sebelum URL publik terbentuk (%s)", entry.tailSummary())
+        return TunnelInfo{}, fmt.Errorf("%s berhenti sebelum URL publik terbentuk (%s)", providerLabel, entry.tailSummary())
 
     case <-waitCtx.Done():
         _ = m.Stop(opts.ProjectID)
+        if provider == ProviderNgrok {
+            return TunnelInfo{}, fmt.Errorf("batas waktu menunggu URL publik ngrok habis (%s)", entry.tailSummary())
+        }
         return TunnelInfo{}, fmt.Errorf("batas waktu menunggu URL trycloudflare.com habis (%s)", entry.tailSummary())
     }
 }
@@ -530,6 +1097,7 @@ func (m *Manager) drainOutput(
     pr *io.PipeReader,
     logFile *os.File,
     entry *activeTunnel,
+    redactToken string,
     urlCh chan<- string,
     readerDone chan<- struct{},
 ) {
@@ -544,6 +1112,13 @@ func (m *Manager) drainOutput(
     urlSent := false
     for scanner.Scan() {
         line := scanner.Text()
+        if redactToken != "" && strings.Contains(line, redactToken) {
+            line = strings.ReplaceAll(line, redactToken, "[REDACTED]")
+        }
+        if curToken := m.currentNgrokToken(); curToken != "" && curToken != redactToken && strings.Contains(line, curToken) {
+            line = strings.ReplaceAll(line, curToken, "[REDACTED]")
+        }
+
         if logFile != nil {
             _, _ = fmt.Fprintf(logFile, "[%s] %s\n", entry.info.Domain, line)
         }
@@ -554,9 +1129,18 @@ func (m *Manager) drainOutput(
         }
 
         if !urlSent {
-            if url, ok := ExtractTryCloudflareURL(line); ok {
+            var (
+                publicURL string
+                ok        bool
+            )
+            if entry.info.Provider == ProviderNgrok {
+                publicURL, ok = ExtractNgrokURL(line)
+            } else {
+                publicURL, ok = ExtractTryCloudflareURL(line)
+            }
+            if ok {
                 urlSent = true
-                urlCh <- url
+                urlCh <- publicURL
             }
         }
     }
@@ -602,9 +1186,19 @@ func (a *activeTunnel) tailSummary() string {
     defer a.tailMu.Unlock()
 
     if len(a.lastLines) == 0 {
+        if a.info.Provider == ProviderNgrok {
+            return "periksa koneksi internet, authtoken, dan log ngrok"
+        }
         return "periksa koneksi internet dan log cloudflared"
     }
     return strings.Join(a.lastLines, " | ")
+}
+
+func (m *Manager) defaultCommand(binary string, opts StartOptions) *exec.Cmd {
+    if opts.Provider == ProviderNgrok {
+        return defaultNgrokCommand(binary, opts, m.ManagedNgrokConfigPath())
+    }
+    return defaultTunnelCommand(binary, opts)
 }
 
 func defaultTunnelCommand(binary string, opts StartOptions) *exec.Cmd {
@@ -616,15 +1210,28 @@ func defaultTunnelCommand(binary string, opts StartOptions) *exec.Cmd {
     return cmd
 }
 
-func openTunnelLog(logsDir string) (*os.File, error) {
+func defaultNgrokCommand(binary string, opts StartOptions, configPath string) *exec.Cmd {
+    cmd := exec.Command(binary, BuildNgrokArgs(opts, configPath)...)
+    cmd.SysProcAttr = &syscall.SysProcAttr{
+        HideWindow:    true,
+        CreationFlags: createNoWindowFlag,
+    }
+    return cmd
+}
+
+func openProviderTunnelLog(logsDir string, provider string) (*os.File, error) {
     if strings.TrimSpace(logsDir) == "" {
         return nil, nil
     }
     if err := os.MkdirAll(logsDir, 0o755); err != nil {
         return nil, fmt.Errorf("gagal membuat folder log tunnel %s: %w", logsDir, err)
     }
-    logPath := filepath.Join(logsDir, "cloudflared.log")
-    file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+    fileName := "cloudflared.log"
+    if provider == ProviderNgrok {
+        fileName = "ngrok.log"
+    }
+    logPath := filepath.Join(logsDir, fileName)
+    file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
     if err != nil {
         return nil, fmt.Errorf("gagal membuka log tunnel %s: %w", logPath, err)
     }

@@ -18,6 +18,10 @@ export function DownloadCloudflared() {
   return window['go']['main']['App']['DownloadCloudflared']();
 }
 
+export function DownloadNgrok() {
+  return window['go']['main']['App']['DownloadNgrok']();
+}
+
 export function DropDatabase(arg1) {
   return window['go']['main']['App']['DropDatabase'](arg1);
 }
@@ -150,12 +154,20 @@ export function RunHealthCheck() {
   return window['go']['main']['App']['RunHealthCheck']();
 }
 
+export function SaveNgrokAuthToken(arg1) {
+  return window['go']['main']['App']['SaveNgrokAuthToken'](arg1);
+}
+
 export function SaveSQLFileDialog(arg1) {
   return window['go']['main']['App']['SaveSQLFileDialog'](arg1);
 }
 
 export function SetMinimizeToTray(arg1) {
   return window['go']['main']['App']['SetMinimizeToTray'](arg1);
+}
+
+export function SetShareProvider(arg1) {
+  return window['go']['main']['App']['SetShareProvider'](arg1);
 }
 
 export function ShowWindow() {
@@ -168,6 +180,10 @@ export function StartAllServices() {
 
 export function StartProjectShare(arg1) {
   return window['go']['main']['App']['StartProjectShare'](arg1);
+}
+
+export function StartProjectShareWithProvider(arg1, arg2) {
+  return window['go']['main']['App']['StartProjectShareWithProvider'](arg1, arg2);
 }
 
 export function StartService(arg1) {

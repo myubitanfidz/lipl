@@ -7,6 +7,8 @@ export interface PortsConfig {
   phpCgiBase: number;
 }
 
+export type ShareProvider = "cloudflare" | "ngrok";
+
 export interface AppConfig {
   version: string;
   firstRunCompleted: boolean;
@@ -16,6 +18,7 @@ export interface AppConfig {
   phpPoolWorkers: number;
   syncUserPath: boolean;
   minimizeToTray: boolean;
+  shareProvider?: ShareProvider;
 }
 
 export interface SettingsPayload {
@@ -102,6 +105,7 @@ export interface SSLStatus {
 export interface TunnelInfo {
   projectId: string;
   domain: string;
+  provider?: ShareProvider;
   publicUrl: string;
   targetUrl: string;
   pid: number;
@@ -111,13 +115,23 @@ export interface TunnelInfo {
 }
 
 export interface ShareStatus {
+  provider: ShareProvider;
   installed: boolean;
   binaryPath: string;
+  cloudflareInstalled: boolean;
+  cloudflareBinaryPath: string;
+  ngrokInstalled: boolean;
+  ngrokBinaryPath: string;
+  ngrokConfigPath: string;
+  ngrokAuthConfigured: boolean;
+  ngrokAuthMasked?: string;
   activeCount: number;
   tunnels: TunnelInfo[];
 }
 
 export interface ShareDownloadProgress {
+  provider?: ShareProvider;
+  stage?: string;
   downloaded: number;
   total: number;
   percent: number;

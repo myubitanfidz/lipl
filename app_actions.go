@@ -85,7 +85,7 @@ type LogContent struct {
     Lines    []string `json:"lines"`
 }
 
-// GetShareStatus mengembalikan status ketersediaan cloudflared dan daftar Quick Tunnel aktif.
+// GetShareStatus mengembalikan status ketersediaan penyedia tunnel dan daftar sesi tunnel aktif.
 func (a *App) GetShareStatus() (share.Status, error) {
     a.stateMu.RLock()
     if a.initErr != nil {
@@ -96,6 +96,43 @@ func (a *App) GetShareStatus() (share.Status, error) {
     mgr := a.shareMgr
     a.stateMu.RUnlock()
 
+    return mgr.Status(), nil
+}
+
+// SetShareProvider mengubah penyedia tunnel aktif (cloudflare atau ngrok) dan menyimpannya ke app.json.
+func (a *App) SetShareProvider(provider string) (share.Status, error) {
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    norm, err := share.NormalizeProvider(provider)
+    if err != nil {
+        return share.Status{}, err
+    }
+
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        initErr := a.initErr
+        a.stateMu.RUnlock()
+        return share.Status{}, initErr
+    }
+    paths := a.paths
+    nextCfg := a.cfg
+    mgr := a.shareMgr
+    a.stateMu.RUnlock()
+
+    nextCfg.ShareProvider = norm
+    cfgPath := filepath.Join(paths.Root, "config", "app.json")
+    if err := config.Save(cfgPath, nextCfg); err != nil {
+        return share.Status{}, err
+    }
+
+    a.stateMu.Lock()
+    a.cfg.ShareProvider = norm
+    a.stateMu.Unlock()
+
+    if err := mgr.SetProvider(norm); err != nil {
+        return share.Status{}, err
+    }
     return mgr.Status(), nil
 }
 
@@ -116,8 +153,68 @@ func (a *App) DownloadCloudflared() (share.Status, error) {
     return mgr.Status(), nil
 }
 
-// StartProjectShare membuka Cloudflare Quick Tunnel sementara ke vhost lokal proyek.
+// DownloadNgrok mengunduh dan mengekstrak binary resmi ngrok v3 ke runtime/bin/ngrok secara portabel.
+func (a *App) DownloadNgrok() (share.Status, error) {
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return share.Status{}, err
+    }
+    mgr := a.shareMgr
+    a.stateMu.RUnlock()
+
+    if _, err := mgr.DownloadNgrok(context.Background()); err != nil {
+        return share.Status{}, err
+    }
+    return mgr.Status(), nil
+}
+
+// SaveNgrokAuthToken memvalidasi serta menyimpan authtoken ngrok ke runtime/etc/ngrok/ngrok.yml dan app.json.
+func (a *App) SaveNgrokAuthToken(token string) (share.Status, error) {
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    validToken, err := share.ValidateNgrokAuthToken(token)
+    if err != nil {
+        return share.Status{}, err
+    }
+
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        initErr := a.initErr
+        a.stateMu.RUnlock()
+        return share.Status{}, initErr
+    }
+    paths := a.paths
+    nextCfg := a.cfg
+    mgr := a.shareMgr
+    a.stateMu.RUnlock()
+
+    if err := mgr.ConfigureNgrokAuthToken(validToken); err != nil {
+        return share.Status{}, err
+    }
+
+    nextCfg.SetNgrokAuthToken(validToken)
+    cfgPath := filepath.Join(paths.Root, "config", "app.json")
+    if err := config.Save(cfgPath, nextCfg); err != nil {
+        return share.Status{}, err
+    }
+
+    a.stateMu.Lock()
+    a.cfg.SetNgrokAuthToken(validToken)
+    a.stateMu.Unlock()
+
+    return mgr.Status(), nil
+}
+
+// StartProjectShare membuka tunnel publik sementara ke vhost lokal proyek memakai penyedia aktif.
 func (a *App) StartProjectShare(projectID string) (share.TunnelInfo, error) {
+    return a.StartProjectShareWithProvider(projectID, "")
+}
+
+// StartProjectShareWithProvider membuka tunnel publik sementara ke vhost lokal proyek memakai penyedia pilihan.
+func (a *App) StartProjectShareWithProvider(projectID string, provider string) (share.TunnelInfo, error) {
     a.stateMu.RLock()
     if a.initErr != nil {
         err := a.initErr
@@ -128,8 +225,21 @@ func (a *App) StartProjectShare(projectID string) (share.TunnelInfo, error) {
     nginx := a.nginx
     httpPort := a.cfg.Ports.HTTP
     httpsPort := a.cfg.Ports.HTTPS
+    cfgProvider := a.cfg.ShareProvider
     mgr := a.shareMgr
     a.stateMu.RUnlock()
+
+    chosenProvider := strings.TrimSpace(provider)
+    if chosenProvider == "" {
+        chosenProvider = mgr.Provider()
+        if chosenProvider == "" {
+            chosenProvider = cfgProvider
+        }
+    }
+    normProvider, err := share.NormalizeProvider(chosenProvider)
+    if err != nil {
+        return share.TunnelInfo{}, err
+    }
 
     project, ok := registry.Get(projectID)
     if !ok {
@@ -145,15 +255,17 @@ func (a *App) StartProjectShare(projectID string) (share.TunnelInfo, error) {
     }
 
     return mgr.Start(context.Background(), share.StartOptions{
+        Provider:   normProvider,
         ProjectID:  project.ID,
         Domain:     project.Domain,
         TargetURL:  targetURL,
         OriginHost: project.Domain,
+        HTTPPort:   httpPort,
         UseHTTPS:   project.SSLEnabled,
     })
 }
 
-// StopProjectShare menghentikan Cloudflare Quick Tunnel milik satu proyek.
+// StopProjectShare menghentikan sesi tunnel publik milik satu proyek.
 func (a *App) StopProjectShare(projectID string) error {
     a.stateMu.RLock()
     if a.initErr != nil {
@@ -167,7 +279,7 @@ func (a *App) StopProjectShare(projectID string) error {
     return mgr.Stop(projectID)
 }
 
-// StopAllShares menghentikan seluruh Cloudflare Quick Tunnel aktif.
+// StopAllShares menghentikan seluruh sesi tunnel publik aktif.
 func (a *App) StopAllShares() error {
     a.stateMu.RLock()
     if a.initErr != nil {
@@ -934,9 +1046,21 @@ func (a *App) GetModulesState() (ModulesState, error) {
     mysqlSt := mysql.Status()
     shareSt := shareMgr.Status()
 
-    cloudflaredPath := shareSt.BinaryPath
+    cloudflaredPath := shareSt.CloudflareBinaryPath
     if cloudflaredPath == "" {
         cloudflaredPath = shareMgr.ManagedBinaryPath()
+    }
+    ngrokPath := shareSt.NgrokBinaryPath
+    if ngrokPath == "" {
+        ngrokPath = shareMgr.ManagedNgrokBinaryPath()
+    }
+    cfActive, ngrokActive := false, false
+    for _, t := range shareSt.Tunnels {
+        if t.Provider == share.ProviderNgrok {
+            ngrokActive = true
+        } else {
+            cfActive = true
+        }
     }
 
     modules := []ModuleCard{
@@ -971,10 +1095,19 @@ func (a *App) GetModulesState() (ModulesState, error) {
             ID:          "cloudflared",
             Name:        "Cloudflare Tunnel",
             Category:    "Share Publik",
-            Installed:   shareSt.Installed,
-            Active:      shareSt.ActiveCount > 0,
+            Installed:   shareSt.CloudflareInstalled,
+            Active:      cfActive,
             Description: "Berbagi proyek lokal ke URL publik HTTPS sementara (trycloudflare.com) tanpa akun.",
             BinaryPath:  cloudflaredPath,
+        },
+        {
+            ID:          "ngrok",
+            Name:        "ngrok Tunnel",
+            Category:    "Share Publik",
+            Installed:   shareSt.NgrokInstalled,
+            Active:      ngrokActive,
+            Description: "Penyedia tunnel HTTPS alternatif portabel dengan konfigurasi terisolasi di runtime/etc/ngrok.",
+            BinaryPath:  ngrokPath,
         },
         {
             ID:          "postgresql",
@@ -1098,6 +1231,7 @@ func (a *App) GetLogSources() []LogSource {
         {ID: "php-cgi", Label: "PHP-CGI", Path: filepath.Join(logsDir, "php-cgi.log")},
         {ID: "mysql-error", Label: "MySQL Error", Path: filepath.Join(logsDir, "mysql-error.log")},
         {ID: "cloudflared", Label: "Cloudflare Tunnel", Path: filepath.Join(logsDir, "cloudflared.log")},
+        {ID: "ngrok", Label: "ngrok Tunnel", Path: filepath.Join(logsDir, "ngrok.log")},
     }
 }
 

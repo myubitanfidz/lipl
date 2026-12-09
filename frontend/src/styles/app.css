@@ -950,17 +950,219 @@ body {
   color: var(--danger-text);
 }
 
-.tunnel-box {
+.share-notice {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.share-notice-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.share-notice-title-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.share-status-line {
+  font-size: 13px;
+  line-height: 1.45;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.provider-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  min-width: 0;
+}
+
+.provider-switch:disabled {
+  opacity: 0.6;
+}
+
+.provider-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) ease-out,
+    color var(--dur-fast) ease-out,
+    border-color var(--dur-fast) ease-out;
+}
+
+.provider-option:hover {
+  color: var(--text);
+}
+
+.provider-option.active {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.provider-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@supports not selector(:has(*)) {
+  .provider-option:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+}
+
+.ngrok-setup-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  min-width: 0;
+}
+
+.ngrok-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ngrok-step-item {
+  font-size: 12px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.ngrok-step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ngrok-token-form {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ngrok-token-label {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.ngrok-token-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ngrok-token-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.ngrok-token-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.ngrok-token-error {
+  font-size: 12px;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+
+.ngrok-ready-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: 12px;
+  min-width: 0;
+}
+
+.ngrok-ready-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ngrok-free-note {
+  font-size: 12px;
+  line-height: 1.4;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tunnel-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
   width: 100%;
   min-width: 0;
   padding: 10px 12px;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
+}
+
+.tunnel-box-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
 }
 
 .tunnel-meta {
@@ -983,9 +1185,114 @@ body {
 }
 
 @media (max-width: 780px) {
-  .tunnel-box {
+  .tunnel-box-row {
     flex-wrap: wrap;
   }
+}
+
+.tunnel-note {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tunnel-help {
+  min-width: 0;
+  color: var(--text);
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-2);
+}
+
+.share-notice > .tunnel-help {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 7px 10px;
+}
+
+.tunnel-help-summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-radius: 4px;
+  transition: color var(--dur-fast) ease-out;
+}
+
+.tunnel-help-summary:hover,
+.tunnel-help[open] > .tunnel-help-summary {
+  color: var(--text);
+}
+
+.tunnel-help-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tunnel-help-summary::before {
+  content: "";
+  inline-size: 12px;
+  block-size: 12px;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E")
+    no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E")
+    no-repeat center / contain;
+  rotate: -90deg;
+}
+
+.tunnel-help-summary:dir(rtl)::before {
+  rotate: 90deg;
+}
+
+.tunnel-help[open] > .tunnel-help-summary::before {
+  rotate: 0deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tunnel-help-summary::before {
+    transition: rotate var(--dur-fast) ease-out;
+  }
+}
+
+.tunnel-help-body {
+  margin-top: var(--space-2);
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.tunnel-help-list {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tunnel-help-list strong {
+  color: var(--text);
+}
+
+.tunnel-help-list code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 11px;
 }
 
 .dropzone {
@@ -1321,6 +1628,7 @@ progress.progress-bar:indeterminate::-moz-progress-bar {
   margin: -1px;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
 }

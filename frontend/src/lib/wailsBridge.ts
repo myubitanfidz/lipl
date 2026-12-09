@@ -15,6 +15,7 @@ import type {
   SettingsPayload,
   SettingsResult,
   SetupReport,
+  ShareProvider,
   ShareStatus,
   TunnelInfo,
   ZipInstallResult,
@@ -36,8 +37,12 @@ interface WailsAppBindings {
   ResetDefaultSettings(): Promise<SettingsResult>;
   RunHealthCheck(): Promise<HealthReport>;
   GetShareStatus(): Promise<ShareStatus>;
+  SetShareProvider(provider: ShareProvider): Promise<ShareStatus>;
   DownloadCloudflared(): Promise<ShareStatus>;
+  DownloadNgrok(): Promise<ShareStatus>;
+  SaveNgrokAuthToken(token: string): Promise<ShareStatus>;
   StartProjectShare(projectId: string): Promise<TunnelInfo>;
+  StartProjectShareWithProvider(projectId: string, provider: ShareProvider): Promise<TunnelInfo>;
   StopProjectShare(projectId: string): Promise<void>;
   StopAllShares(): Promise<void>;
   OpenExternalURL(rawUrl: string): Promise<void>;
@@ -119,8 +124,13 @@ export const liplApi: WailsAppBindings = {
   ResetDefaultSettings: () => getApp().ResetDefaultSettings(),
   RunHealthCheck: () => getApp().RunHealthCheck(),
   GetShareStatus: () => getApp().GetShareStatus(),
+  SetShareProvider: (provider) => getApp().SetShareProvider(provider),
   DownloadCloudflared: () => getApp().DownloadCloudflared(),
+  DownloadNgrok: () => getApp().DownloadNgrok(),
+  SaveNgrokAuthToken: (token) => getApp().SaveNgrokAuthToken(token),
   StartProjectShare: (projectId) => getApp().StartProjectShare(projectId),
+  StartProjectShareWithProvider: (projectId, provider) =>
+    getApp().StartProjectShareWithProvider(projectId, provider),
   StopProjectShare: (projectId) => getApp().StopProjectShare(projectId),
   StopAllShares: () => getApp().StopAllShares(),
   OpenExternalURL: (rawUrl) => getApp().OpenExternalURL(rawUrl),

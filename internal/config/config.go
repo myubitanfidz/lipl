@@ -6,6 +6,7 @@ import (
     "fmt"
     "os"
     "path/filepath"
+    "strings"
 )
 
 const (
@@ -15,6 +16,9 @@ const (
     DefaultMySQLPort     = 3306
     DefaultPHPCGIBase    = 9001
     DefaultPHPWorkers    = 4
+
+    ProviderCloudflare = "cloudflare"
+    ProviderNgrok      = "ngrok"
 
     MinValidPort  = 1
     MaxValidPort  = 65535
@@ -40,6 +44,28 @@ type AppConfig struct {
     PHPPoolWorkers    int         `json:"phpPoolWorkers"`
     SyncUserPath      bool        `json:"syncUserPath"`
     MinimizeToTray    bool        `json:"minimizeToTray"`
+    ShareProvider     string      `json:"shareProvider"`
+    ngrokAuthToken    string
+}
+
+// NgrokAuthToken mengembalikan authtoken ngrok yang hanya tersedia di sisi backend Go.
+func (c AppConfig) NgrokAuthToken() string {
+    return c.ngrokAuthToken
+}
+
+// SetNgrokAuthToken memperbarui authtoken ngrok secara internal tanpa mengeksposnya ke JSON Wails IPC.
+func (c *AppConfig) SetNgrokAuthToken(token string) {
+    c.ngrokAuthToken = strings.TrimSpace(token)
+}
+
+// HasNgrokAuthToken memeriksa apakah authtoken ngrok sudah tersimpan pada konfigurasi.
+func (c AppConfig) HasNgrokAuthToken() bool {
+    return strings.TrimSpace(c.ngrokAuthToken) != ""
+}
+
+type diskAppConfig struct {
+    AppConfig
+    NgrokAuthToken string `json:"ngrokAuthToken,omitempty"`
 }
 
 // DefaultAppConfig mengembalikan konfigurasi awal yang siap pakai tanpa ubah manual.
@@ -58,6 +84,7 @@ func DefaultAppConfig() AppConfig {
         PHPPoolWorkers: DefaultPHPWorkers,
         SyncUserPath:   true,
         MinimizeToTray: true,
+        ShareProvider:  ProviderCloudflare,
     }
 }
 
@@ -110,6 +137,11 @@ func Validate(cfg AppConfig) error {
         }
     }
 
+    provider := strings.ToLower(strings.TrimSpace(cfg.ShareProvider))
+    if provider != "" && provider != ProviderCloudflare && provider != ProviderNgrok {
+        return fmt.Errorf("penyedia tunnel %q tidak dikenali (gunakan %q atau %q)", cfg.ShareProvider, ProviderCloudflare, ProviderNgrok)
+    }
+
     return nil
 }
 
@@ -131,10 +163,13 @@ func Load(filePath string) (AppConfig, error) {
         return cfg, nil
     }
 
-    if err := json.Unmarshal(raw, &cfg); err != nil {
+    disk := diskAppConfig{AppConfig: cfg}
+    if err := json.Unmarshal(raw, &disk); err != nil {
         return AppConfig{}, fmt.Errorf("format JSON konfigurasi %s rusak: %w", filePath, err)
     }
 
+    cfg = disk.AppConfig
+    cfg.SetNgrokAuthToken(disk.NgrokAuthToken)
     normalizeDefaults(&cfg)
     return cfg, nil
 }
@@ -150,14 +185,18 @@ func Save(filePath string, cfg AppConfig) error {
         return fmt.Errorf("gagal membuat direktori konfigurasi: %w", err)
     }
 
-    payload, err := json.MarshalIndent(cfg, "", "  ")
+    disk := diskAppConfig{
+        AppConfig:      cfg,
+        NgrokAuthToken: strings.TrimSpace(cfg.ngrokAuthToken),
+    }
+    payload, err := json.MarshalIndent(disk, "", "  ")
     if err != nil {
         return fmt.Errorf("gagal menyusun JSON konfigurasi: %w", err)
     }
     payload = append(payload, '\n')
 
     tmpPath := filePath + ".tmp"
-    if err := os.WriteFile(tmpPath, payload, 0o644); err != nil {
+    if err := os.WriteFile(tmpPath, payload, 0o600); err != nil {
         return fmt.Errorf("gagal menulis file sementara konfigurasi: %w", err)
     }
     if err := os.Rename(tmpPath, filePath); err != nil {
@@ -195,5 +234,9 @@ func normalizeDefaults(cfg *AppConfig) {
     }
     if cfg.PHPPoolWorkers <= 0 {
         cfg.PHPPoolWorkers = DefaultPHPWorkers
+    }
+    cfg.ShareProvider = strings.ToLower(strings.TrimSpace(cfg.ShareProvider))
+    if cfg.ShareProvider == "" {
+        cfg.ShareProvider = ProviderCloudflare
     }
 }

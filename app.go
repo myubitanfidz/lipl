@@ -49,22 +49,22 @@ type ActionResult struct {
 
 // App adalah objek utama yang metode publiknya diekspos oleh Wails ke frontend React.
 type App struct {
-    ctx         context.Context
-    stateMu     sync.RWMutex // melindungi baca/tulis singkat state in-memory (cfg, ctx, tray, pointer driver/manager, initErr)
-    opMu        sync.Mutex   // menserialisasi operasi mutasi berat (lifecycle layanan, konfigurasi, ZIP, PHP switch, vhost/hosts)
-    runtimeRoot string
-    paths       drivers.RuntimePaths
-    cfg         config.AppConfig
-    pm          *core.ProcessManager
-    nginx       *drivers.NginxDriver
-    php         *drivers.PHPDriver
-    mysql       *drivers.MySQLDriver
-    dbMgr       *db.MySQLManager
-    registry    *vhost.Registry
-    vhostGen    *vhost.NginxGenerator
-    sslMgr         *ssl.Manager
-    shareMgr       *share.Manager
-    tray           *sys.Tray
+    ctx             context.Context
+    stateMu         sync.RWMutex // melindungi baca/tulis singkat state in-memory (cfg, ctx, tray, pointer driver/manager, initErr)
+    opMu            sync.Mutex   // menserialisasi operasi mutasi berat (lifecycle layanan, konfigurasi, ZIP, PHP switch, vhost/hosts)
+    runtimeRoot     string
+    paths           drivers.RuntimePaths
+    cfg             config.AppConfig
+    pm              *core.ProcessManager
+    nginx           *drivers.NginxDriver
+    php             *drivers.PHPDriver
+    mysql           *drivers.MySQLDriver
+    dbMgr           *db.MySQLManager
+    registry        *vhost.Registry
+    vhostGen        *vhost.NginxGenerator
+    sslMgr          *ssl.Manager
+    shareMgr        *share.Manager
+    tray            *sys.Tray
     quitting        atomic.Bool
     initErr         error
     versionCache    *drivers.BinaryVersionCache
@@ -237,6 +237,11 @@ func (a *App) initializeLocked() error {
     a.sslMgr = sslMgr
 
     a.shareMgr = share.NewManager(a.paths.BinDir, a.paths.LogsDir)
+    a.shareMgr.SetEtcDir(a.paths.EtcDir)
+    _ = a.shareMgr.SetProvider(a.cfg.ShareProvider)
+    if a.cfg.HasNgrokAuthToken() {
+        _ = a.shareMgr.ConfigureNgrokAuthToken(a.cfg.NgrokAuthToken())
+    }
 
     if err := a.rebuildVHostGeneratorLocked(); err != nil {
         return err
@@ -608,7 +613,7 @@ func (a *App) StopAllServices() (ActionResult, error) {
         go func() {
             defer wg.Done()
             if err := shareMgr.StopAll(); err != nil {
-                slotWarnings[0] = fmt.Sprintf("Cloudflare Tunnel: %v", err)
+                slotWarnings[0] = fmt.Sprintf("Public Share Tunnel: %v", err)
             }
         }()
     }
