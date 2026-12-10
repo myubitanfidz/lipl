@@ -1983,3 +1983,229 @@ dialog.update-modal::backdrop {
     grid-template-columns: 1fr;
   }
 }
+
+/* Track C: New Project Modal, Port Conflict Banner, PHP Quick Card & Compact Action Icons */
+dialog.project-modal {
+  width: min(620px, calc(100vw - 32px));
+}
+
+.field-error {
+  font-size: 12px;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+
+.input-text[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.project-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  min-width: 0;
+}
+
+.project-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.project-preview-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.project-preview-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-subtle);
+}
+
+.project-preview-path,
+.project-preview-domain {
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.template-fieldset legend {
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.template-radio-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+@media (max-width: 560px) {
+  .template-radio-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.template-radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) ease-out,
+    background-color var(--dur-fast) ease-out;
+}
+
+.template-radio-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-elevated);
+}
+
+.template-radio-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.template-radio-card input[type="radio"] {
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.template-radio-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.template-radio-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.template-radio-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.project-db-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.create-log-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.create-log-box {
+  margin: 0;
+  padding: 10px 12px;
+  height: 148px;
+  overflow: auto;
+  background: #09090b;
+  color: #e4e4e7;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.btn-icon-compact {
+  padding: 5px 7px;
+  min-width: 28px;
+  height: 26px;
+}
+
+.php-quick-card {
+  min-width: 0;
+}
+
+.php-quick-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.php-quick-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.port-conflict-banner {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.port-conflict-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.port-conflict-sub {
+  font-size: 12px;
+  opacity: 0.9;
+}
+
+.port-conflict-list {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.port-conflict-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.port-conflict-msg {
+  opacity: 0.85;
+}

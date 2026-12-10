@@ -1,6 +1,8 @@
 import type {
   ActionResult,
   AppConfig,
+  CreateProjectRequest,
+  CreateProjectResult,
   DashboardState,
   DatabaseInfo,
   DatabaseOverview,
@@ -8,6 +10,8 @@ import type {
   LogContent,
   LogSource,
   ModulesState,
+  PHPQuickConfig,
+  PortConflictInfo,
   PortStatus,
   Project,
   ProjectSyncResult,
@@ -84,6 +88,16 @@ interface WailsAppBindings {
   ClearLog(sourceId: string): Promise<void>;
   InspectCorePorts(): Promise<PortStatus[]>;
   FreeConflictingPort(port: number): Promise<void>;
+  OpenProjectTerminal(projectPath: string): Promise<void>;
+  OpenProjectInVSCode(projectPath: string): Promise<void>;
+  GetPHPQuickConfig(): Promise<PHPQuickConfig>;
+  UpdatePHPQuickConfig(input: PHPQuickConfig): Promise<PHPQuickConfig>;
+  GetPortConflicts(): Promise<PortConflictInfo[]>;
+  SwitchToSafePorts(): Promise<SettingsResult>;
+  IsRootCATrusted(): Promise<boolean>;
+  GetDefaultProjectsDir(): Promise<string>;
+  CreateProject(req: CreateProjectRequest): Promise<CreateProjectResult>;
+  CancelProjectCreate(): Promise<void>;
 }
 
 interface WailsRuntime {
@@ -176,6 +190,16 @@ export const liplApi: WailsAppBindings = {
   ClearLog: (sourceId) => getApp().ClearLog(sourceId),
   InspectCorePorts: () => getApp().InspectCorePorts(),
   FreeConflictingPort: (port) => getApp().FreeConflictingPort(port),
+  OpenProjectTerminal: (projectPath) => getApp().OpenProjectTerminal(projectPath),
+  OpenProjectInVSCode: (projectPath) => getApp().OpenProjectInVSCode(projectPath),
+  GetPHPQuickConfig: () => getApp().GetPHPQuickConfig(),
+  UpdatePHPQuickConfig: (input) => getApp().UpdatePHPQuickConfig(input),
+  GetPortConflicts: () => getApp().GetPortConflicts(),
+  SwitchToSafePorts: () => getApp().SwitchToSafePorts(),
+  IsRootCATrusted: () => getApp().IsRootCATrusted(),
+  GetDefaultProjectsDir: () => getApp().GetDefaultProjectsDir(),
+  CreateProject: (req) => getApp().CreateProject(req),
+  CancelProjectCreate: () => getApp().CancelProjectCreate(),
 };
 
 export function subscribeWailsEvent<T>(eventName: string, handler: (payload: T) => void): () => void {

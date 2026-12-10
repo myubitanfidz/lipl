@@ -15,11 +15,13 @@ import (
 
     wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+    "lipl/internal/composer"
     "lipl/internal/config"
     "lipl/internal/core"
     "lipl/internal/db"
     "lipl/internal/drivers"
     "lipl/internal/installer"
+    "lipl/internal/project"
     "lipl/internal/setup"
     "lipl/internal/share"
     "lipl/internal/ssl"
@@ -1662,4 +1664,429 @@ func sanitizeUpdateAssetName(assetName string) string {
         return "update-package.zip"
     }
     return base
+}
+
+func (a *App) registeredProjectRoots() ([]string, error) {
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return nil, err
+    }
+    registry := a.registry
+    a.stateMu.RUnlock()
+
+    projects := registry.List()
+    roots := make([]string, 0, len(projects))
+    for _, p := range projects {
+        roots = append(roots, p.RootPath)
+    }
+    return roots, nil
+}
+
+// OpenProjectTerminal membuka terminal siap pakai (PHP, MySQL, Composer di PATH) di folder proyek terdaftar.
+func (a *App) OpenProjectTerminal(projectPath string) error {
+    roots, err := a.registeredProjectRoots()
+    if err != nil {
+        return err
+    }
+    validPath, err := sys.ValidateRegisteredProjectPath(projectPath, roots)
+    if err != nil {
+        return err
+    }
+
+    a.stateMu.RLock()
+    phpDir := a.paths.PHPCurrentDir()
+    mysqlBinDir := filepath.Join(a.paths.MySQLDir(), "bin")
+    composerDir := filepath.Join(a.paths.BinDir, "composer")
+    a.stateMu.RUnlock()
+
+    return sys.OpenProjectTerminal(validPath, phpDir, mysqlBinDir, composerDir)
+}
+
+// OpenProjectInVSCode membuka folder proyek terdaftar di VS Code dengan PATH lipl disuntikkan.
+func (a *App) OpenProjectInVSCode(projectPath string) error {
+    roots, err := a.registeredProjectRoots()
+    if err != nil {
+        return err
+    }
+    validPath, err := sys.ValidateRegisteredProjectPath(projectPath, roots)
+    if err != nil {
+        return err
+    }
+
+    a.stateMu.RLock()
+    phpDir := a.paths.PHPCurrentDir()
+    mysqlBinDir := filepath.Join(a.paths.MySQLDir(), "bin")
+    composerDir := filepath.Join(a.paths.BinDir, "composer")
+    a.stateMu.RUnlock()
+
+    return sys.OpenProjectInVSCode(validPath, phpDir, mysqlBinDir, composerDir)
+}
+
+// GetPHPQuickConfig membaca preset cepat php.ini (upload_max_filesize, post_max_size, memory_limit, display_errors).
+func (a *App) GetPHPQuickConfig() (sys.PHPQuickConfig, error) {
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return sys.PHPQuickConfig{}, err
+    }
+    php := a.php
+    paths := a.paths
+    a.stateMu.RUnlock()
+
+    if err := php.InitIfNeeded(); err != nil {
+        return sys.PHPQuickConfig{}, err
+    }
+    iniPath := filepath.Join(paths.PHPCurrentDir(), "php.ini")
+    return sys.ReadPHPQuickConfig(iniPath)
+}
+
+// UpdatePHPQuickConfig memperbarui preset cepat php.ini lalu mereload PHP-CGI bila sedang aktif.
+func (a *App) UpdatePHPQuickConfig(input sys.PHPQuickConfig) (sys.PHPQuickConfig, error) {
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return sys.PHPQuickConfig{}, err
+    }
+    php := a.php
+    paths := a.paths
+    a.stateMu.RUnlock()
+
+    if err := php.InitIfNeeded(); err != nil {
+        return sys.PHPQuickConfig{}, err
+    }
+    iniPath := filepath.Join(paths.PHPCurrentDir(), "php.ini")
+    updated, err := sys.UpdatePHPQuickConfig(iniPath, input)
+    if err != nil {
+        return sys.PHPQuickConfig{}, err
+    }
+
+    if php.Status().Running {
+        if err := php.Reload(); err != nil {
+            return updated, fmt.Errorf("php.ini tersimpan, namun reload PHP-CGI gagal: %w", err)
+        }
+    }
+    return updated, nil
+}
+
+// GetPortConflicts mendeteksi konflik port aktif layanan inti terhadap proses Windows lain.
+func (a *App) GetPortConflicts() ([]core.PortConflictInfo, error) {
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return nil, err
+    }
+    cfg := a.cfg
+    php := a.php
+    nginx := a.nginx
+    mysql := a.mysql
+    registry := a.registry
+    a.stateMu.RUnlock()
+
+    checkHTTPS := false
+    if registry != nil {
+        for _, p := range registry.List() {
+            if p.SSLEnabled {
+                checkHTTPS = true
+                break
+            }
+        }
+    }
+    var phpPorts []int
+    if php != nil {
+        phpPorts = php.WorkerPorts()
+    }
+    return core.DetectPortConflicts(
+        cfg.Ports.HTTP,
+        cfg.Ports.HTTPS,
+        cfg.Ports.MySQL,
+        checkHTTPS,
+        phpPorts,
+        a.ownServicePIDs(nginx, mysql),
+        nil,
+    )
+}
+
+// SwitchToSafePorts memindahkan port layanan yang bentrok ke port aman yang tersedia,
+// menyimpan konfigurasi, menyinkronkan vhost Nginx, dan menyalakan ulang layanan terdampak.
+func (a *App) SwitchToSafePorts() (SettingsResult, error) {
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return SettingsResult{}, err
+    }
+    prevCfg := a.cfg
+    paths := a.paths
+    prevNginx := a.nginx
+    prevPHP := a.php
+    prevMySQL := a.mysql
+    registry := a.registry
+    a.stateMu.RUnlock()
+
+    var phpPorts []int
+    if prevPHP != nil {
+        phpPorts = prevPHP.WorkerPorts()
+    }
+    plan, err := core.ResolveSafePorts(
+        prevCfg.Ports.HTTP,
+        prevCfg.Ports.HTTPS,
+        prevCfg.Ports.MySQL,
+        phpPorts,
+        a.ownServicePIDs(prevNginx, prevMySQL),
+        nil,
+    )
+    if err != nil {
+        return SettingsResult{}, err
+    }
+    if !plan.Changed {
+        return SettingsResult{Config: prevCfg}, nil
+    }
+
+    nextCfg := prevCfg
+    nextCfg.Version = config.CurrentSchemaVersion
+    nextCfg.Ports.HTTP = plan.HTTP
+    nextCfg.Ports.HTTPS = plan.HTTPS
+    nextCfg.Ports.MySQL = plan.MySQL
+
+    if err := config.Validate(nextCfg); err != nil {
+        return SettingsResult{}, err
+    }
+
+    nginxChanged := prevCfg.Ports.HTTP != nextCfg.Ports.HTTP || prevCfg.Ports.HTTPS != nextCfg.Ports.HTTPS
+    mysqlChanged := prevCfg.Ports.MySQL != nextCfg.Ports.MySQL
+
+    warnings := make([]string, 0)
+    if nginxChanged && prevNginx != nil && prevNginx.Status().Running {
+        if err := prevNginx.Stop(); err != nil {
+            warnings = append(warnings, fmt.Sprintf("Stop Nginx: %v", err))
+        }
+    }
+    if mysqlChanged && prevMySQL != nil && prevMySQL.Status().Running {
+        if err := prevMySQL.Stop(); err != nil {
+            warnings = append(warnings, fmt.Sprintf("Stop MySQL: %v", err))
+        }
+    }
+
+    cfgPath := filepath.Join(paths.Root, "config", "app.json")
+    if err := config.Save(cfgPath, nextCfg); err != nil {
+        return SettingsResult{}, err
+    }
+
+    a.stateMu.Lock()
+    a.cfg = nextCfg
+    if err := a.rebuildVHostGeneratorLocked(); err != nil {
+        a.stateMu.Unlock()
+        return SettingsResult{}, err
+    }
+    a.rebuildDriversLocked()
+    nginx := a.nginx
+    mysql := a.mysql
+    vhostGen := a.vhostGen
+    a.stateMu.Unlock()
+
+    if nginxChanged {
+        if nginx.IsInstalled() || pathExists(paths.NginxConfFile()) {
+            if err := nginx.WriteConfig(); err != nil {
+                warnings = append(warnings, fmt.Sprintf("Tulis ulang nginx.conf: %v", err))
+            }
+        }
+        if vhostGen != nil && registry != nil {
+            if err := vhostGen.SyncAll(registry.List()); err != nil {
+                warnings = append(warnings, fmt.Sprintf("Sinkronisasi vhost Nginx: %v", err))
+            }
+        }
+    }
+    if mysqlChanged {
+        if mysql.IsInstalled() || pathExists(paths.MySQLConfFile()) {
+            if err := mysql.WriteConfig(); err != nil {
+                warnings = append(warnings, fmt.Sprintf("Tulis ulang my.ini: %v", err))
+            }
+        }
+    }
+
+    restarted := make([]string, 0, 2)
+    if nginxChanged && nginx.IsInstalled() {
+        if err := nginx.Start(); err != nil {
+            warnings = append(warnings, fmt.Sprintf("Start Nginx: %v", err))
+        } else {
+            restarted = append(restarted, "Nginx")
+        }
+    }
+    if mysqlChanged && mysql.IsInstalled() {
+        if err := mysql.Start(); err != nil {
+            warnings = append(warnings, fmt.Sprintf("Start MySQL: %v", err))
+        } else {
+            restarted = append(restarted, "MySQL")
+        }
+    }
+
+    a.refreshTrayTooltip()
+    return SettingsResult{
+        Config:    nextCfg,
+        Restarted: restarted,
+        Warnings:  warnings,
+    }, nil
+}
+
+// IsRootCATrusted mengembalikan status apakah Root CA lipl sudah dipercaya oleh store Windows.
+func (a *App) IsRootCATrusted() bool {
+    a.stateMu.RLock()
+    if a.initErr != nil || a.sslMgr == nil {
+        a.stateMu.RUnlock()
+        return false
+    }
+    sslMgr := a.sslMgr
+    a.stateMu.RUnlock()
+
+    return sslMgr.IsRootCATrusted()
+}
+
+// GetDefaultProjectsDir mengembalikan direktori default untuk proyek baru di sebelah runtime/.
+func (a *App) GetDefaultProjectsDir() string {
+    a.stateMu.RLock()
+    root := a.paths.Root
+    a.stateMu.RUnlock()
+    return filepath.Join(filepath.Dir(root), "www")
+}
+
+// CreateProject membuat proyek baru (starter, empty, atau laravel) beserta auto-DB dan sinkronisasi vhost.
+func (a *App) CreateProject(req project.CreateRequest) (project.CreateResult, error) {
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return project.CreateResult{}, err
+    }
+    baseCtx := a.ctx
+    paths := a.paths
+    cfg := a.cfg
+    registry := a.registry
+    php := a.php
+    a.stateMu.RUnlock()
+
+    emitCtx := baseCtx
+    if baseCtx == nil {
+        baseCtx = context.Background()
+    }
+
+    a.createMu.Lock()
+    if a.createCancel != nil {
+        a.createMu.Unlock()
+        return project.CreateResult{}, errors.New("proses pembuatan proyek lain masih berjalan")
+    }
+    createCtx, cancel := context.WithCancel(baseCtx)
+    a.createCancel = cancel
+    a.createMu.Unlock()
+
+    defer func() {
+        cancel()
+        a.createMu.Lock()
+        a.createCancel = nil
+        a.createMu.Unlock()
+    }()
+
+    if strings.EqualFold(strings.TrimSpace(req.Template), "laravel") && php != nil && php.IsInstalled() {
+        a.opMu.Lock()
+        initErr := php.InitIfNeeded()
+        a.opMu.Unlock()
+        if initErr != nil {
+            return project.CreateResult{}, initErr
+        }
+    }
+
+    phpDir := paths.PHPCurrentDir()
+    phpExe := filepath.Join(phpDir, "php.exe")
+    composerDir := filepath.Join(paths.BinDir, "composer")
+
+    deps := project.Dependencies{
+        DefaultParentDir: filepath.Join(filepath.Dir(paths.Root), "www"),
+        PHPDir:           phpDir,
+        PHPExePath:       phpExe,
+        PHPIniPath:       filepath.Join(phpDir, "php.ini"),
+        MySQLBinDir:      filepath.Join(paths.MySQLDir(), "bin"),
+        ComposerDir:      composerDir,
+        HTTPPort:         cfg.Ports.HTTP,
+        MySQLPort:        cfg.Ports.MySQL,
+        Registry:         registry,
+        Composer:         composer.NewManager(composerDir, phpExe),
+        EnsureMySQLRunning: func() error {
+            a.opMu.Lock()
+            defer a.opMu.Unlock()
+            a.stateMu.RLock()
+            curMySQL := a.mysql
+            a.stateMu.RUnlock()
+            if curMySQL == nil || !curMySQL.IsInstalled() {
+                return errors.New("MySQL belum terpasang")
+            }
+            if curMySQL.Status().Running {
+                return nil
+            }
+            return curMySQL.Start()
+        },
+        CreateDatabase: func(ctx context.Context, dbName string) error {
+            a.stateMu.RLock()
+            curDBMgr := a.dbMgr
+            a.stateMu.RUnlock()
+            if curDBMgr == nil {
+                return errors.New("pengelola MySQL belum siap")
+            }
+            return curDBMgr.CreateDatabaseIfNotExists(ctx, dbName)
+        },
+        ReloadPHPIfNeeded: func() error {
+            a.opMu.Lock()
+            defer a.opMu.Unlock()
+            a.stateMu.RLock()
+            curPHP := a.php
+            a.stateMu.RUnlock()
+            if curPHP != nil && curPHP.Status().Running {
+                return curPHP.Reload()
+            }
+            return nil
+        },
+        SyncProject: func(_ vhost.Project) (bool, bool, string) {
+            a.opMu.Lock()
+            defer a.opMu.Unlock()
+            a.stateMu.RLock()
+            curReg := a.registry
+            curVHostGen := a.vhostGen
+            curNginx := a.nginx
+            curPaths := a.paths
+            curRunHosts := a.runHostsHelper
+            a.stateMu.RUnlock()
+            syncRes := syncVHostsAndHosts(curReg, curVHostGen, curNginx, curPaths, curRunHosts)
+            return syncRes.HostsSynced, syncRes.NginxReload, syncRes.Warning
+        },
+        OnProgress: func(ev project.CreateProgressEvent) {
+            if emitCtx != nil {
+                wailsRuntime.EventsEmit(emitCtx, "project:create-progress", ev)
+            }
+        },
+    }
+
+    return project.Create(createCtx, req, deps)
+}
+
+// CancelProjectCreate membatalkan proses scaffolding proyek yang sedang berjalan.
+func (a *App) CancelProjectCreate() error {
+    a.createMu.Lock()
+    cancel := a.createCancel
+    a.createMu.Unlock()
+    if cancel != nil {
+        cancel()
+    }
+    return nil
 }

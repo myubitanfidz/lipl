@@ -72,6 +72,8 @@ type App struct {
     versionWarmMu   sync.Mutex
     hostsHelperPath string
     runHostsHelper  func(ctx context.Context, helperExePath string, tmpDir string, domains []string) error
+    createMu        sync.Mutex
+    createCancel    context.CancelFunc
 }
 
 // NewApp membuat instance App dengan deteksi otomatis direktori runtime portabel.
@@ -551,6 +553,7 @@ func (a *App) StartAllServices() (ActionResult, error) {
                 return
             }
             if err := d.Start(); err != nil {
+                a.emitPortConflictIfAny(err)
                 slotWarnings[idx] = fmt.Sprintf("%s gagal menyala: %v", d.DisplayName(), err)
                 return
             }
@@ -670,6 +673,9 @@ func (a *App) StartService(serviceID string) error {
         _ = vhostGen.SyncAll(registry.List())
     }
     err = drv.Start()
+    if err != nil {
+        a.emitPortConflictIfAny(err)
+    }
 
     a.refreshTrayTooltip()
     return err
@@ -818,6 +824,70 @@ func sumProcessWorkingSetMB(running bool, pids []int) float64 {
         total += core.GetProcessWorkingSetMB(pid)
     }
     return math.Round(total*10) / 10
+}
+
+func (a *App) ownServicePIDs(nginx *drivers.NginxDriver, mysql *drivers.MySQLDriver) map[int]bool {
+    pids := make(map[int]bool)
+    if nginx != nil {
+        for _, pid := range nginx.Status().PIDs {
+            if pid > 0 {
+                pids[pid] = true
+            }
+        }
+    }
+    if mysql != nil {
+        for _, pid := range mysql.Status().PIDs {
+            if pid > 0 {
+                pids[pid] = true
+            }
+        }
+    }
+    return pids
+}
+
+func (a *App) emitPortConflictIfAny(err error) {
+    if err == nil {
+        return
+    }
+    var pce *core.PortConflictError
+    if !errors.As(err, &pce) {
+        return
+    }
+    a.stateMu.RLock()
+    ctx := a.ctx
+    cfg := a.cfg
+    php := a.php
+    nginx := a.nginx
+    mysql := a.mysql
+    a.stateMu.RUnlock()
+    if ctx == nil {
+        return
+    }
+
+    info := pce.Info
+    if info.SuggestedPort == 0 {
+        var phpPorts []int
+        if php != nil {
+            phpPorts = php.WorkerPorts()
+        }
+        if conflicts, detErr := core.DetectPortConflicts(
+            cfg.Ports.HTTP,
+            cfg.Ports.HTTPS,
+            cfg.Ports.MySQL,
+            false,
+            phpPorts,
+            a.ownServicePIDs(nginx, mysql),
+            nil,
+        ); detErr == nil {
+            for _, c := range conflicts {
+                if c.Port == info.Port {
+                    info.SuggestedPort = c.SuggestedPort
+                    break
+                }
+            }
+        }
+    }
+    wailsRuntime.EventsEmit(ctx, "lipl:port-conflict", info)
 }
 
 func (a *App) warmBinaryVersionsAsync(paths drivers.RuntimePaths, nginx, mysql bool) {

@@ -10,6 +10,10 @@ export function ApplyUpdateAsset(arg1, arg2) {
   return window['go']['main']['App']['ApplyUpdateAsset'](arg1, arg2);
 }
 
+export function CancelProjectCreate() {
+  return window['go']['main']['App']['CancelProjectCreate']();
+}
+
 export function CheckForUpdates() {
   return window['go']['main']['App']['CheckForUpdates']();
 }
@@ -20,6 +24,10 @@ export function ClearLog(arg1) {
 
 export function CreateDatabase(arg1) {
   return window['go']['main']['App']['CreateDatabase'](arg1);
+}
+
+export function CreateProject(arg1) {
+  return window['go']['main']['App']['CreateProject'](arg1);
 }
 
 export function DownloadCloudflared() {
@@ -54,12 +62,24 @@ export function GetDatabaseInfo() {
   return window['go']['main']['App']['GetDatabaseInfo']();
 }
 
+export function GetDefaultProjectsDir() {
+  return window['go']['main']['App']['GetDefaultProjectsDir']();
+}
+
 export function GetLogSources() {
   return window['go']['main']['App']['GetLogSources']();
 }
 
 export function GetModulesState() {
   return window['go']['main']['App']['GetModulesState']();
+}
+
+export function GetPHPQuickConfig() {
+  return window['go']['main']['App']['GetPHPQuickConfig']();
+}
+
+export function GetPortConflicts() {
+  return window['go']['main']['App']['GetPortConflicts']();
 }
 
 export function GetSSLStatus() {
@@ -90,6 +110,10 @@ export function InstallBinaryZip(arg1, arg2) {
   return window['go']['main']['App']['InstallBinaryZip'](arg1, arg2);
 }
 
+export function IsRootCATrusted() {
+  return window['go']['main']['App']['IsRootCATrusted']();
+}
+
 export function ListDatabases() {
   return window['go']['main']['App']['ListDatabases']();
 }
@@ -112,6 +136,14 @@ export function OpenFolderInExplorer(arg1) {
 
 export function OpenProjectInBrowser(arg1) {
   return window['go']['main']['App']['OpenProjectInBrowser'](arg1);
+}
+
+export function OpenProjectInVSCode(arg1) {
+  return window['go']['main']['App']['OpenProjectInVSCode'](arg1);
+}
+
+export function OpenProjectTerminal(arg1) {
+  return window['go']['main']['App']['OpenProjectTerminal'](arg1);
 }
 
 export function OpenRuntimeFolder() {
@@ -222,6 +254,10 @@ export function SwitchPHPVersion(arg1) {
   return window['go']['main']['App']['SwitchPHPVersion'](arg1);
 }
 
+export function SwitchToSafePorts() {
+  return window['go']['main']['App']['SwitchToSafePorts']();
+}
+
 export function SyncAllVHostsAndHosts() {
   return window['go']['main']['App']['SyncAllVHostsAndHosts']();
 }
@@ -236,6 +272,10 @@ export function ToggleProjectSSL(arg1, arg2) {
 
 export function TrustLocalRootCA() {
   return window['go']['main']['App']['TrustLocalRootCA']();
+}
+
+export function UpdatePHPQuickConfig(arg1) {
+  return window['go']['main']['App']['UpdatePHPQuickConfig'](arg1);
 }
 
 export function UpdateSettings(arg1) {

@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
-import { formatError, liplApi } from "../lib/wailsBridge";
-import type { HealthReport, SettingsPayload } from "../types/lipl";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
+import { PortConflictBanner } from "../components/PortConflictBanner";
+import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
+import type {
+  HealthReport,
+  PHPQuickConfig,
+  PortConflictInfo,
+  SettingsPayload,
+  SettingsResult,
+} from "../types/lipl";
 import { ModulesView } from "./ModulesView";
 
 interface SettingsViewProps {
@@ -25,6 +32,16 @@ const DEFAULT_FORM: SettingsPayload = {
   minimizeToTray: true,
 };
 
+const DEFAULT_PHP_QUICK: PHPQuickConfig = {
+  uploadMaxFilesize: "64M",
+  postMaxSize: "64M",
+  memoryLimit: "256M",
+  displayErrors: false,
+};
+
+const UPLOAD_MAX_OPTIONS = ["64M", "256M", "512M"];
+const MEMORY_LIMIT_OPTIONS = ["256M", "512M", "1G"];
+
 export function SettingsView({
   runtimeRoot,
   appVersion,
@@ -38,8 +55,12 @@ export function SettingsView({
   const versionLabel = rawVer ? `v${rawVer}` : "...";
   const [tab, setTab] = useState<"general" | "modules">("general");
   const [form, setForm] = useState<SettingsPayload>(DEFAULT_FORM);
+  const [phpQuickForm, setPhpQuickForm] = useState<PHPQuickConfig>(DEFAULT_PHP_QUICK);
+  const [conflicts, setConflicts] = useState<PortConflictInfo[]>([]);
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const uploadMaxId = useId();
+  const memoryLimitId = useId();
 
   useEffect(() => {
     if (droppedZipPath) {
@@ -64,6 +85,24 @@ export function SettingsView({
     }
   }, [onNotify]);
 
+  const loadPHPQuick = useCallback(async () => {
+    try {
+      const cfg = await liplApi.GetPHPQuickConfig();
+      setPhpQuickForm(cfg);
+    } catch {
+      // Keep defaults if PHP ini has not been initialized yet.
+    }
+  }, []);
+
+  const loadPortConflicts = useCallback(async () => {
+    try {
+      const list = await liplApi.GetPortConflicts();
+      setConflicts(Array.isArray(list) ? list : []);
+    } catch {
+      // Non-fatal if conflict probe is unavailable.
+    }
+  }, []);
+
   const runHealthCheck = useCallback(async () => {
     setBusyKey("health");
     try {
@@ -78,8 +117,14 @@ export function SettingsView({
 
   useEffect(() => {
     void loadSettings();
+    void loadPHPQuick();
+    void loadPortConflicts();
     void runHealthCheck();
-  }, [loadSettings, runHealthCheck]);
+
+    return subscribeWailsEvent<PortConflictInfo[]>("lipl:port-conflict", (payload) => {
+      setConflicts(Array.isArray(payload) ? payload : []);
+    });
+  }, [loadSettings, loadPHPQuick, loadPortConflicts, runHealthCheck]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,7 +132,7 @@ export function SettingsView({
     try {
       const res = await liplApi.UpdateSettings(form);
       await onRefreshDashboard();
-      await runHealthCheck();
+      await Promise.all([runHealthCheck(), loadPortConflicts()]);
 
       const notes: string[] = [];
       if (res.restarted?.length) {
@@ -120,13 +165,50 @@ export function SettingsView({
         minimizeToTray: res.config.minimizeToTray,
       });
       await onRefreshDashboard();
-      await runHealthCheck();
+      await Promise.all([runHealthCheck(), loadPortConflicts()]);
       onNotify("ok", "Pengaturan dikembalikan ke nilai bawaan (80, 443, 3306, 9001, 4 worker).");
     } catch (err) {
       onNotify("err", formatError(err));
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const handleSavePHPQuick = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setBusyKey("php-quick");
+    try {
+      const updated = await liplApi.UpdatePHPQuickConfig({
+        ...phpQuickForm,
+        postMaxSize: phpQuickForm.uploadMaxFilesize,
+      });
+      setPhpQuickForm(updated);
+      await onRefreshDashboard();
+      onNotify("ok", "Pengaturan php.ini disimpan dan PHP berhasil dimuat ulang.");
+    } catch (err) {
+      onNotify("err", formatError(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleConflictsResolved = async (res: SettingsResult) => {
+    if (res?.config?.ports) {
+      setForm({
+        httpPort: res.config.ports.http,
+        httpsPort: res.config.ports.https,
+        mysqlPort: res.config.ports.mysql,
+        phpCgiBasePort: res.config.ports.phpCgiBase,
+        phpPoolWorkers: res.config.phpPoolWorkers,
+        syncUserPath: res.config.syncUserPath,
+        minimizeToTray: res.config.minimizeToTray,
+      });
+    } else {
+      await loadSettings();
+    }
+    setConflicts([]);
+    await onRefreshDashboard();
+    await Promise.all([runHealthCheck(), loadPortConflicts()]);
   };
 
   const parseNum = (value: string, fallback: number): number => {
@@ -200,6 +282,12 @@ export function SettingsView({
         />
       ) : (
         <div className="section-group">
+          <PortConflictBanner
+            conflicts={conflicts}
+            onResolved={handleConflictsResolved}
+            onNotify={onNotify}
+          />
+
           <form className="section-group" onSubmit={handleSave}>
             <section>
               <div
@@ -340,6 +428,109 @@ export function SettingsView({
                 </button>
               </div>
             </section>
+          </form>
+
+          <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: 0 }} />
+
+          <form className="panel php-quick-card" onSubmit={(e) => void handleSavePHPQuick(e)}>
+            <div className="panel-header">
+              <div>
+                <h3 className="panel-title">
+                  Pengaturan Cepat <span className="mono">php.ini</span>
+                </h3>
+                <p className="panel-subtitle">
+                  Sesuaikan batas unggahan, memori PHP, dan tampilan error tanpa edit file manual.
+                </p>
+              </div>
+              <button type="submit" className="btn btn-sm btn-primary" disabled={isBusy}>
+                {busyKey === "php-quick" ? "Menyimpan..." : "Simpan & Reload PHP"}
+              </button>
+            </div>
+
+            <div className="panel-body php-quick-body">
+              <div className="form-grid">
+                <div className="form-field">
+                  <label htmlFor={uploadMaxId} className="mono">
+                    upload_max_filesize
+                  </label>
+                  <select
+                    id={uploadMaxId}
+                    className="input-select mono"
+                    value={phpQuickForm.uploadMaxFilesize}
+                    disabled={isBusy}
+                    onChange={(e) =>
+                      setPhpQuickForm((prev) => ({
+                        ...prev,
+                        uploadMaxFilesize: e.target.value,
+                        postMaxSize: e.target.value,
+                      }))
+                    }
+                  >
+                    {!UPLOAD_MAX_OPTIONS.includes(phpQuickForm.uploadMaxFilesize) && (
+                      <option value={phpQuickForm.uploadMaxFilesize}>
+                        {phpQuickForm.uploadMaxFilesize}
+                      </option>
+                    )}
+                    {UPLOAD_MAX_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="php-quick-hint">
+                    <span className="mono">post_max_size</span> diselaraskan otomatis (
+                    <span className="mono">{phpQuickForm.uploadMaxFilesize}</span>)
+                  </span>
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor={memoryLimitId} className="mono">
+                    memory_limit
+                  </label>
+                  <select
+                    id={memoryLimitId}
+                    className="input-select mono"
+                    value={phpQuickForm.memoryLimit}
+                    disabled={isBusy}
+                    onChange={(e) =>
+                      setPhpQuickForm((prev) => ({
+                        ...prev,
+                        memoryLimit: e.target.value,
+                      }))
+                    }
+                  >
+                    {!MEMORY_LIMIT_OPTIONS.includes(phpQuickForm.memoryLimit) && (
+                      <option value={phpQuickForm.memoryLimit}>
+                        {phpQuickForm.memoryLimit}
+                      </option>
+                    )}
+                    {MEMORY_LIMIT_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={phpQuickForm.displayErrors}
+                  disabled={isBusy}
+                  onChange={(e) =>
+                    setPhpQuickForm((prev) => ({
+                      ...prev,
+                      displayErrors: e.target.checked,
+                    }))
+                  }
+                />
+                <span>
+                  <span className="mono">display_errors</span> (
+                  {phpQuickForm.displayErrors ? "On" : "Off"})
+                </span>
+              </label>
+            </div>
           </form>
 
           <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: 0 }} />

@@ -1,6 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { NewProjectModal } from "../components/NewProjectModal";
 import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
+  CreateProjectResult,
   Project,
   SSLStatus,
   ShareDownloadProgress,
@@ -74,6 +76,8 @@ export function ProjectsView({
 }: ProjectsViewProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [sslStatus, setSSLStatus] = useState<SSLStatus | null>(null);
+  const [rootCATrusted, setRootCATrusted] = useState(true);
+  const [newModalOpen, setNewModalOpen] = useState(false);
   const [shareStatus, setShareStatus] = useState<ShareStatus | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<ShareDownloadProgress | null>(null);
   const [customDomain, setCustomDomain] = useState("");
@@ -100,13 +104,15 @@ export function ProjectsView({
 
   const loadData = useCallback(async () => {
     try {
-      const [list, ssl, share] = await Promise.all([
+      const [list, ssl, share, trusted] = await Promise.all([
         liplApi.ListProjects(),
         liplApi.GetSSLStatus(),
         liplApi.GetShareStatus(),
+        liplApi.IsRootCATrusted().catch(() => null),
       ]);
       setProjects(list);
       setSSLStatus(ssl);
+      setRootCATrusted(trusted ?? ssl.rootTrusted);
       applyShareStatus(share);
     } catch (err) {
       onNotify("err", formatError(err));
@@ -235,7 +241,9 @@ export function ProjectsView({
     try {
       const next = await liplApi.TrustLocalRootCA();
       setSSLStatus(next);
-      if (next.rootTrusted) {
+      const trusted = await liplApi.IsRootCATrusted().catch(() => next.rootTrusted);
+      setRootCATrusted(trusted);
+      if (trusted || next.rootTrusted) {
         onNotify("ok", "Root CA lokal lipl berhasil dipasang ke Windows Trusted Root Store.");
       } else {
         onNotify("warn", "Root CA tercetak, tetapi belum terdeteksi di Windows Root Store.");
@@ -476,6 +484,7 @@ export function ProjectsView({
   };
 
   const isBusy = busyKey !== null;
+  const showSSLTrustBanner = projects.some((p) => p.sslEnabled) && !rootCATrusted;
 
   return (
     <div className="page">
@@ -490,6 +499,14 @@ export function ProjectsView({
         <div className="btn-row">
           <button
             type="button"
+            className="btn btn-primary"
+            disabled={isBusy}
+            onClick={() => setNewModalOpen(true)}
+          >
+            + Proyek Baru
+          </button>
+          <button
+            type="button"
             className="btn btn-ghost"
             disabled={isBusy}
             onClick={handleSyncHosts}
@@ -498,7 +515,7 @@ export function ProjectsView({
           </button>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-ghost"
             disabled={isBusy}
             onClick={handlePickAndAdd}
           >
@@ -507,39 +524,41 @@ export function ProjectsView({
         </div>
       </div>
 
-      <div className={`notice ${sslStatus?.rootTrusted ? "notice-info" : "notice-warn"}`}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
-          <div>
-            <strong>Auto-SSL CA: </strong>
-            {sslStatus?.rootTrusted ? (
-              <span>Windows trusts the local Root CA. Local HTTPS certificates are valid.</span>
-            ) : (
-              <span>
-                Local Root CA is not trusted by Windows yet for{" "}
-                <span className="mono">https://*.test</span>.
-              </span>
+      {!showSSLTrustBanner && (
+        <div className={`notice ${sslStatus?.rootTrusted ? "notice-info" : "notice-warn"}`}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div>
+              <strong>Auto-SSL CA: </strong>
+              {sslStatus?.rootTrusted ? (
+                <span>Windows trusts the local Root CA. Local HTTPS certificates are valid.</span>
+              ) : (
+                <span>
+                  Local Root CA is not trusted by Windows yet for{" "}
+                  <span className="mono">https://*.test</span>.
+                </span>
+              )}
+            </div>
+            {!sslStatus?.rootTrusted && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={isBusy}
+                onClick={handleTrustRootCA}
+              >
+                {busyKey === "trust-ca" ? "Installing..." : "Trust Root CA"}
+              </button>
             )}
           </div>
-          {!sslStatus?.rootTrusted && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={isBusy}
-              onClick={handleTrustRootCA}
-            >
-              {busyKey === "trust-ca" ? "Installing..." : "Trust Root CA"}
-            </button>
-          )}
         </div>
-      </div>
+      )}
 
       <div className={`notice share-notice ${selectedProviderReady ? "notice-info" : "notice-warn"}`}>
         <div className="share-notice-head">
@@ -892,6 +911,38 @@ export function ProjectsView({
         />
       </div>
 
+      {showSSLTrustBanner && (
+        <div className="notice notice-warn" role="alert">
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div>
+              <strong>Sertifikat HTTPS Lokal Belum Dipercaya: </strong>
+              <span>
+                Proyek HTTPS aktif terdeteksi, tetapi Root CA lokal belum terpasang di Windows
+                Trusted Root Store.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={isBusy}
+              onClick={handleTrustRootCA}
+            >
+              {busyKey === "trust-ca"
+                ? "Memasang..."
+                : "Percayai Sertifikat HTTPS Sekarang"}
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="panel">
         <div className="panel-header">
           <span>Registered Projects</span>
@@ -996,6 +1047,60 @@ export function ProjectsView({
                       </button>
                       <button
                         type="button"
+                        className="btn btn-sm btn-ghost btn-icon-compact"
+                        title="Buka Terminal di Folder Proyek"
+                        aria-label={`Buka Terminal untuk ${project.domain}`}
+                        onClick={() =>
+                          liplApi
+                            .OpenProjectTerminal(project.rootPath)
+                            .catch((err) => onNotify("err", formatError(err)))
+                        }
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+                          <path d="M4.5 6.2 6.8 8 4.5 9.8" />
+                          <path d="M8.5 10h3" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost btn-icon-compact"
+                        title="Buka di VS Code"
+                        aria-label={`Buka ${project.domain} di VS Code`}
+                        onClick={() =>
+                          liplApi
+                            .OpenProjectInVSCode(project.rootPath)
+                            .catch((err) => onNotify("err", formatError(err)))
+                        }
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M5.5 4.5 2 8l3.5 3.5" />
+                          <path d="M10.5 4.5 14 8l-3.5 3.5" />
+                          <path d="M9 3.5 7 12.5" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
                         className="btn btn-sm btn-ghost"
                         disabled={isBusy}
                         onClick={() => handleRelocate(project)}
@@ -1068,6 +1173,20 @@ export function ProjectsView({
           </div>
         )}
       </div>
+
+      <NewProjectModal
+        open={newModalOpen}
+        onClose={() => setNewModalOpen(false)}
+        onCreated={async (res: CreateProjectResult) => {
+          if (res.projects?.length) {
+            setProjects(res.projects);
+          } else {
+            await loadData();
+          }
+          await onRefreshDashboard();
+        }}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

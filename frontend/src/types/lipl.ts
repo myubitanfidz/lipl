@@ -304,3 +304,48 @@ export interface UpdateApplyResult {
   helperScriptPath?: string;
   message: string;
 }
+
+export interface PHPQuickConfig {
+  uploadMaxFilesize: string;
+  postMaxSize: string;
+  memoryLimit: string;
+  displayErrors: boolean;
+}
+
+export interface PortConflictInfo {
+  serviceId: string;
+  serviceName: string;
+  port: number;
+  pid: number;
+  processName: string;
+  suggestedPort?: number;
+  message: string;
+}
+
+export type ProjectTemplate = "starter" | "empty" | "laravel";
+
+export interface CreateProjectRequest {
+  name: string;
+  template: ProjectTemplate;
+  parentDir?: string;
+  createDb: boolean;
+  dbName?: string;
+  runMigrate: boolean;
+}
+
+export interface CreateProjectProgress {
+  stage: string;
+  line: string;
+  percent?: number;
+}
+
+export interface CreateProjectResult {
+  project: Project;
+  projects: Project[];
+  dbCreated: boolean;
+  dbName?: string;
+  migrated: boolean;
+  hostsSynced: boolean;
+  nginxReloaded: boolean;
+  warnings?: string[];
+}

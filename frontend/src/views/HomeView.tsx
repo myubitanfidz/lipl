@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PortConflictBanner } from "../components/PortConflictBanner";
 import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
   DashboardState,
   NavPage,
+  PortConflictInfo,
   Project,
   SSLStatus,
   ServiceStatus,
@@ -37,6 +39,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
   const [projects, setProjects] = useState<Project[]>([]);
   const [sslStatus, setSslStatus] = useState<SSLStatus | null>(null);
   const [shareStatus, setShareStatus] = useState<ShareStatus | null>(null);
+  const [conflicts, setConflicts] = useState<PortConflictInfo[]>([]);
   const lastShareJsonRef = useRef("");
 
   const applyShareStatus = useCallback((next: ShareStatus | null | undefined) => {
@@ -47,11 +50,21 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
     setShareStatus(next);
   }, []);
 
+  const loadConflicts = useCallback(async () => {
+    try {
+      const list = await liplApi.GetPortConflicts();
+      setConflicts(Array.isArray(list) ? list : []);
+    } catch {
+      // Non-fatal if conflict check is unavailable.
+    }
+  }, []);
+
   const loadTelemetry = useCallback(async () => {
-    const [projectsRes, sslRes, shareRes] = await Promise.allSettled([
+    const [projectsRes, sslRes, shareRes, conflictsRes] = await Promise.allSettled([
       liplApi.ListProjects(),
       liplApi.GetSSLStatus(),
       liplApi.GetShareStatus(),
+      liplApi.GetPortConflicts(),
     ]);
     if (projectsRes.status === "fulfilled") {
       setProjects(projectsRes.value);
@@ -62,15 +75,19 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
     if (shareRes.status === "fulfilled") {
       applyShareStatus(shareRes.value);
     }
+    if (conflictsRes.status === "fulfilled") {
+      setConflicts(Array.isArray(conflictsRes.value) ? conflictsRes.value : []);
+    }
   }, [applyShareStatus]);
 
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [projectsRes, sslRes, shareRes] = await Promise.allSettled([
+      const [projectsRes, sslRes, shareRes, conflictsRes] = await Promise.allSettled([
         liplApi.ListProjects(),
         liplApi.GetSSLStatus(),
         liplApi.GetShareStatus(),
+        liplApi.GetPortConflicts(),
       ]);
       if (!active) return;
       if (projectsRes.status === "fulfilled") {
@@ -82,15 +99,25 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
       if (shareRes.status === "fulfilled") {
         applyShareStatus(shareRes.value);
       }
+      if (conflictsRes.status === "fulfilled") {
+        setConflicts(Array.isArray(conflictsRes.value) ? conflictsRes.value : []);
+      }
     })();
 
-    const unsub = subscribeWailsEvent<ShareStatus>("share:updated", (payload) => {
+    const unsubShare = subscribeWailsEvent<ShareStatus>("share:updated", (payload) => {
       applyShareStatus(payload);
     });
+    const unsubConflict = subscribeWailsEvent<PortConflictInfo[]>(
+      "lipl:port-conflict",
+      (payload) => {
+        setConflicts(Array.isArray(payload) ? payload : []);
+      }
+    );
 
     return () => {
       active = false;
-      unsub();
+      unsubShare();
+      unsubConflict();
     };
   }, [applyShareStatus]);
 
@@ -98,9 +125,10 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
     setBusyKey(key);
     try {
       await fn();
-      await onRefresh();
+      await Promise.all([onRefresh(), loadConflicts()]);
     } catch (err) {
       onNotify("err", formatError(err));
+      await loadConflicts();
     } finally {
       setBusyKey(null);
     }
@@ -263,6 +291,15 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
         </div>
       )}
 
+      <PortConflictBanner
+        conflicts={conflicts}
+        onResolved={async () => {
+          setConflicts([]);
+          await Promise.all([onRefresh(), loadConflicts()]);
+        }}
+        onNotify={onNotify}
+      />
+
       <section className="panel">
         <div className="panel-header">
           <h3 className="panel-title">Running Services</h3>
@@ -363,7 +400,16 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
       </section>
 
       <div className="split-65-35">
-        <section className="panel">
+        <PortConflictBanner
+        conflicts={conflicts}
+        onResolved={async () => {
+          setConflicts([]);
+          await Promise.all([onRefresh(), loadConflicts()]);
+        }}
+        onNotify={onNotify}
+      />
+
+      <section className="panel">
           <div className="panel-header">
             <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
               <h3 className="panel-title">Active Projects</h3>
@@ -451,7 +497,16 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
           )}
         </section>
 
-        <section className="panel">
+        <PortConflictBanner
+        conflicts={conflicts}
+        onResolved={async () => {
+          setConflicts([]);
+          await Promise.all([onRefresh(), loadConflicts()]);
+        }}
+        onNotify={onNotify}
+      />
+
+      <section className="panel">
           <div className="panel-header">
             <h3 className="panel-title">System Health</h3>
             <button
