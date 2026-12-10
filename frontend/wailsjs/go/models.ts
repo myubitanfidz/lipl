@@ -235,6 +235,7 @@ export namespace main {
 	}
 	export class DashboardState {
 	    runtimeRoot: string;
+	    appVersion: string;
 	    config: config.AppConfig;
 	    services: drivers.ServiceStatus[];
 	    projectCount: number;
@@ -249,6 +250,7 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.runtimeRoot = source["runtimeRoot"];
+	        this.appVersion = source["appVersion"];
 	        this.config = this.convertValues(source["config"], config.AppConfig);
 	        this.services = this.convertValues(source["services"], drivers.ServiceStatus);
 	        this.projectCount = source["projectCount"];
@@ -801,6 +803,107 @@ export namespace sys {
 	        this.hasCgi = source["hasCgi"];
 	        this.hasCli = source["hasCli"];
 	        this.active = source["active"];
+	    }
+	}
+
+}
+
+export namespace updater {
+	
+	export class ReleaseAsset {
+	    name: string;
+	    downloadUrl: string;
+	    size: number;
+	    kind: string;
+	    component?: string;
+	    label: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReleaseAsset(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.downloadUrl = source["downloadUrl"];
+	        this.size = source["size"];
+	        this.kind = source["kind"];
+	        this.component = source["component"];
+	        this.label = source["label"];
+	    }
+	}
+	export class UpdateCheckResult {
+	    currentVersion: string;
+	    latestVersion: string;
+	    tagName: string;
+	    releaseName: string;
+	    releaseUrl: string;
+	    releaseNotes: string;
+	    publishedAt: string;
+	    updateAvailable: boolean;
+	    assets: ReleaseAsset[];
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateCheckResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.tagName = source["tagName"];
+	        this.releaseName = source["releaseName"];
+	        this.releaseUrl = source["releaseUrl"];
+	        this.releaseNotes = source["releaseNotes"];
+	        this.publishedAt = source["publishedAt"];
+	        this.updateAvailable = source["updateAvailable"];
+	        this.assets = this.convertValues(source["assets"], ReleaseAsset);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ApplyResult {
+	    success: boolean;
+	    requiresRestart: boolean;
+	    kind: string;
+	    component?: string;
+	    appliedFiles?: string[];
+	    backupPaths?: string[];
+	    restartedServices?: string[];
+	    helperScriptPath?: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ApplyResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.success = source["success"];
+	        this.requiresRestart = source["requiresRestart"];
+	        this.kind = source["kind"];
+	        this.component = source["component"];
+	        this.appliedFiles = source["appliedFiles"];
+	        this.backupPaths = source["backupPaths"];
+	        this.restartedServices = source["restartedServices"];
+	        this.helperScriptPath = source["helperScriptPath"];
+	        this.message = source["message"];
 	    }
 	}
 

@@ -67,6 +67,7 @@ export interface ServiceStatus {
 
 export interface DashboardState {
   runtimeRoot: string;
+  appVersion: string;
   config: AppConfig;
   services: ServiceStatus[];
   projectCount: number;
@@ -257,4 +258,49 @@ export interface PortStatus {
   pid?: number;
   processName?: string;
   localAddr?: string;
+}
+
+export type UpdatePackageKind = "core" | "full" | "component";
+
+export type UpdateComponentKind = "" | "nginx" | "php" | "mysql" | "adminer";
+
+export interface UpdateAsset {
+  name: string;
+  downloadUrl: string;
+  size: number;
+  kind: UpdatePackageKind;
+  component?: UpdateComponentKind;
+  label: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  tagName: string;
+  releaseName: string;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt: string;
+  updateAvailable: boolean;
+  assets: UpdateAsset[];
+}
+
+export interface UpdateProgressEvent {
+  stage: string;
+  message: string;
+  downloaded: number;
+  total: number;
+  percent: number;
+}
+
+export interface UpdateApplyResult {
+  success: boolean;
+  requiresRestart: boolean;
+  kind: UpdatePackageKind;
+  component?: UpdateComponentKind;
+  appliedFiles?: string[];
+  backupPaths?: string[];
+  restartedServices?: string[];
+  helperScriptPath?: string;
+  message: string;
 }

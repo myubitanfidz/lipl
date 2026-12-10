@@ -6,6 +6,14 @@ export function AddProject(arg1, arg2) {
   return window['go']['main']['App']['AddProject'](arg1, arg2);
 }
 
+export function ApplyUpdateAsset(arg1, arg2) {
+  return window['go']['main']['App']['ApplyUpdateAsset'](arg1, arg2);
+}
+
+export function CheckForUpdates() {
+  return window['go']['main']['App']['CheckForUpdates']();
+}
+
 export function ClearLog(arg1) {
   return window['go']['main']['App']['ClearLog'](arg1);
 }
@@ -32,6 +40,10 @@ export function ExportDatabaseSQL(arg1, arg2) {
 
 export function FreeConflictingPort(arg1) {
   return window['go']['main']['App']['FreeConflictingPort'](arg1);
+}
+
+export function GetAppVersion() {
+  return window['go']['main']['App']['GetAppVersion']();
 }
 
 export function GetDashboardState() {

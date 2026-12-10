@@ -32,6 +32,7 @@ const serviceStopTimeout = 6 * time.Second
 // DashboardState merangkum seluruh status inti untuk ditampilkan di menu Beranda.
 type DashboardState struct {
     RuntimeRoot     string                  `json:"runtimeRoot"`
+    AppVersion      string                  `json:"appVersion"`
     Config          config.AppConfig        `json:"config"`
     Services        []drivers.ServiceStatus `json:"services"`
     ProjectCount    int                     `json:"projectCount"`
@@ -466,6 +467,7 @@ func (a *App) GetDashboardState() (DashboardState, error) {
 
     return DashboardState{
         RuntimeRoot:     paths.Root,
+        AppVersion:      config.AppVersion,
         Config:          cfg,
         Services:        services,
         ProjectCount:    len(registry.List()),

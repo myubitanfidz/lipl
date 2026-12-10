@@ -9,8 +9,13 @@ import {core} from '../models';
 import {db} from '../models';
 import {vhost} from '../models';
 import {setup} from '../models';
+import {updater} from '../models';
 
 export function AddProject(arg1:string,arg2:string):Promise<main.ProjectSyncResult>;
+
+export function ApplyUpdateAsset(arg1:string,arg2:string):Promise<updater.ApplyResult>;
+
+export function CheckForUpdates():Promise<updater.UpdateCheckResult>;
 
 export function ClearLog(arg1:string):Promise<void>;
 
@@ -25,6 +30,8 @@ export function DropDatabase(arg1:string):Promise<void>;
 export function ExportDatabaseSQL(arg1:string,arg2:string):Promise<void>;
 
 export function FreeConflictingPort(arg1:number):Promise<void>;
+
+export function GetAppVersion():Promise<string>;
 
 export function GetDashboardState():Promise<main.DashboardState>;
 

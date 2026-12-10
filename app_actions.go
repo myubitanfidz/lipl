@@ -24,6 +24,7 @@ import (
     "lipl/internal/share"
     "lipl/internal/ssl"
     "lipl/internal/sys"
+    "lipl/internal/updater"
     "lipl/internal/vhost"
 )
 
@@ -1379,4 +1380,286 @@ func openURL(ctx context.Context, url string) error {
         return nil
     }
     return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+}
+
+// GetAppVersion mengembalikan versi aplikasi lipl yang tersemat saat build.
+func (a *App) GetAppVersion() string {
+    return config.AppVersion
+}
+
+// CheckForUpdates memeriksa ketersediaan rilis terbaru lipl dari GitHub Releases.
+func (a *App) CheckForUpdates() (updater.UpdateCheckResult, error) {
+    a.stateMu.RLock()
+    baseCtx := a.ctx
+    a.stateMu.RUnlock()
+    if baseCtx == nil {
+        baseCtx = context.Background()
+    }
+    ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
+    defer cancel()
+
+    return updater.NewClient(config.AppVersion).CheckLatest(ctx)
+}
+
+// ApplyUpdateAsset mengunduh paket rilis dari URL tepercaya lalu menerapkan pembaruan
+// komponen runtime secara in-place atau mendelegasikan penggantian biner inti ke helper.
+func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.ApplyResult, error) {
+    if err := updater.ValidateDownloadURL(downloadURL, updater.DefaultAllowedHosts(), false); err != nil {
+        return updater.ApplyResult{}, err
+    }
+
+    a.opMu.Lock()
+    defer a.opMu.Unlock()
+
+    a.stateMu.RLock()
+    if a.initErr != nil {
+        err := a.initErr
+        a.stateMu.RUnlock()
+        return updater.ApplyResult{}, err
+    }
+    ctx := a.ctx
+    paths := a.paths
+    cfg := a.cfg
+    nginx := a.nginx
+    php := a.php
+    mysql := a.mysql
+    shareMgr := a.shareMgr
+    pm := a.pm
+    versionCache := a.versionCache
+    a.stateMu.RUnlock()
+
+    emitProgress := func(ev updater.ProgressEvent) {
+        if ctx != nil {
+            wailsRuntime.EventsEmit(ctx, "updater:progress", ev)
+        }
+    }
+    emitStage := func(stage, message string, percent int) {
+        emitProgress(updater.ProgressEvent{
+            Stage:   stage,
+            Message: message,
+            Percent: percent,
+        })
+    }
+
+    workDir := filepath.Join(paths.TmpDir, "update", fmt.Sprintf("run-%d", time.Now().UnixNano()))
+    safeName := sanitizeUpdateAssetName(assetName)
+    zipPath := filepath.Join(workDir, safeName)
+
+    dlBaseCtx := ctx
+    if dlBaseCtx == nil {
+        dlBaseCtx = context.Background()
+    }
+    dlCtx, dlCancel := context.WithTimeout(dlBaseCtx, 15*time.Minute)
+    defer dlCancel()
+
+    client := updater.NewClient(config.AppVersion)
+    if err := client.DownloadAsset(dlCtx, downloadURL, zipPath, emitProgress); err != nil {
+        _ = os.RemoveAll(workDir)
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, err
+    }
+
+    staged, err := updater.StageAndValidateZip(zipPath, workDir, emitProgress)
+    if err != nil {
+        _ = os.RemoveAll(workDir)
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, err
+    }
+
+    hasComp := func(target updater.ComponentKind) bool {
+        for _, c := range staged.Components {
+            if c == target {
+                return true
+            }
+        }
+        return false
+    }
+
+    if !staged.HasCoreExe {
+        defer os.RemoveAll(workDir)
+
+        var stoppedDrivers []drivers.ServiceDriver
+        restartStopped := func() ([]string, error) {
+            var restarted []string
+            var errs []string
+            for _, drv := range stoppedDrivers {
+                if err := drv.Start(); err != nil {
+                    errs = append(errs, fmt.Sprintf("%s: %v", drv.DisplayName(), err))
+                    continue
+                }
+                restarted = append(restarted, drv.ID())
+            }
+            if len(errs) > 0 {
+                return restarted, errors.New(strings.Join(errs, "; "))
+            }
+            return restarted, nil
+        }
+
+        componentDrivers := []struct {
+            comp   updater.ComponentKind
+            driver drivers.ServiceDriver
+        }{
+            {updater.ComponentNginx, nginx},
+            {updater.ComponentPHP, php},
+            {updater.ComponentMySQL, mysql},
+        }
+        for _, item := range componentDrivers {
+            if !hasComp(item.comp) || item.driver == nil || !item.driver.Status().Running {
+                continue
+            }
+            if err := item.driver.Stop(); err != nil {
+                _, _ = restartStopped()
+                a.refreshTrayTooltip()
+                stopErr := fmt.Errorf("gagal menghentikan %s sebelum pembaruan: %w", item.driver.DisplayName(), err)
+                emitStage("error", stopErr.Error(), 0)
+                return updater.ApplyResult{}, stopErr
+            }
+            stoppedDrivers = append(stoppedDrivers, item.driver)
+        }
+
+        emitStage("applying", "Menerapkan pembaruan komponen runtime...", 85)
+        applied, err := updater.ApplyRuntimeComponents(staged, filepath.Dir(paths.Root), paths.Root, vhost.EnsureAdminerAssets)
+        if err != nil {
+            _, _ = restartStopped()
+            a.refreshTrayTooltip()
+            emitStage("error", err.Error(), 0)
+            return updater.ApplyResult{}, err
+        }
+
+        if versionCache != nil {
+            invNginx := hasComp(updater.ComponentNginx)
+            invMySQL := hasComp(updater.ComponentMySQL)
+            if invNginx {
+                versionCache.Invalidate(paths.NginxBinary())
+            }
+            if invMySQL {
+                versionCache.Invalidate(paths.MySQLBinary())
+            }
+            if invNginx || invMySQL {
+                a.warmBinaryVersionsAsync(paths, invNginx, invMySQL)
+            }
+        }
+
+        if (staged.Component == updater.ComponentPHP || hasComp(updater.ComponentPHP)) && staged.PHPVersion != "" {
+            if cfg.ActivePHPVersion == "" || strings.EqualFold(cfg.ActivePHPVersion, staged.PHPVersion) {
+                if _, err := sys.SwitchPHPVersion(paths.PHPDir(), staged.PHPVersion); err != nil {
+                    _, _ = restartStopped()
+                    a.refreshTrayTooltip()
+                    emitStage("error", err.Error(), 0)
+                    return updater.ApplyResult{}, fmt.Errorf("komponen PHP diperbarui, tetapi gagal menyelaraskan junction aktif: %w", err)
+                }
+                if php != nil {
+                    if err := php.InitIfNeeded(); err != nil {
+                        _, _ = restartStopped()
+                        a.refreshTrayTooltip()
+                        emitStage("error", err.Error(), 0)
+                        return updater.ApplyResult{}, fmt.Errorf("komponen PHP diperbarui, tetapi inisialisasi php.ini gagal: %w", err)
+                    }
+                }
+                if cfg.ActivePHPVersion == "" {
+                    cfg.ActivePHPVersion = staged.PHPVersion
+                    _ = config.Save(filepath.Join(paths.Root, "config", "app.json"), cfg)
+                    a.stateMu.Lock()
+                    a.cfg.ActivePHPVersion = staged.PHPVersion
+                    a.stateMu.Unlock()
+                }
+            }
+        }
+
+        restartedNames, restartErr := restartStopped()
+        a.refreshTrayTooltip()
+        if restartErr != nil {
+            emitStage("error", restartErr.Error(), 0)
+            return updater.ApplyResult{
+                Success:           false,
+                RequiresRestart:   false,
+                Kind:              staged.Kind,
+                Component:         staged.Component,
+                AppliedFiles:      applied,
+                RestartedServices: restartedNames,
+                Message:           restartErr.Error(),
+            }, restartErr
+        }
+
+        emitStage("done", "Pembaruan komponen berhasil diterapkan", 100)
+        return updater.ApplyResult{
+            Success:           true,
+            RequiresRestart:   false,
+            Kind:              staged.Kind,
+            Component:         staged.Component,
+            AppliedFiles:      applied,
+            RestartedServices: restartedNames,
+            Message:           "Pembaruan komponen berhasil diterapkan.",
+        }, nil
+    }
+
+    emitStage("applying", "Menghentikan layanan dan menyiapkan pembaruan inti...", 85)
+    if shareMgr != nil {
+        _ = shareMgr.StopAll()
+    }
+    for _, drv := range []drivers.ServiceDriver{nginx, php, mysql} {
+        if drv != nil {
+            _ = drv.Stop()
+        }
+    }
+    if pm != nil {
+        _ = pm.StopAll(serviceStopTimeout)
+    }
+    a.refreshTrayTooltip()
+
+    var applied []string
+    if len(staged.Components) > 0 {
+        applied, err = updater.ApplyRuntimeComponents(staged, filepath.Dir(paths.Root), paths.Root, vhost.EnsureAdminerAssets)
+        if err != nil {
+            _ = os.RemoveAll(workDir)
+            emitStage("error", err.Error(), 0)
+            return updater.ApplyResult{}, err
+        }
+    }
+
+    exePath, err := os.Executable()
+    if err != nil {
+        _ = os.RemoveAll(workDir)
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, fmt.Errorf("gagal menentukan path executable: %w", err)
+    }
+    appDir := filepath.Dir(exePath)
+
+    pid := os.Getpid()
+    scriptPath, manifestPath, err := updater.WriteUpdateHelper(workDir, appDir, exePath, staged.CoreStageDir, pid)
+    if err != nil {
+        _ = os.RemoveAll(workDir)
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, err
+    }
+
+    if err := updater.LaunchUpdateHelper(scriptPath, manifestPath, pid); err != nil {
+        _ = os.RemoveAll(workDir)
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, err
+    }
+
+    emitStage("restarting", "Pembaruan siap diterapkan. Aplikasi akan dimulai ulang...", 100)
+    go func() {
+        time.Sleep(250 * time.Millisecond)
+        a.QuitApp()
+    }()
+
+    return updater.ApplyResult{
+        Success:          true,
+        RequiresRestart:  true,
+        Kind:             staged.Kind,
+        Component:        staged.Component,
+        AppliedFiles:     applied,
+        HelperScriptPath: scriptPath,
+        Message:          "Pembaruan siap diterapkan. Aplikasi akan dimulai ulang...",
+    }, nil
+}
+
+func sanitizeUpdateAssetName(assetName string) string {
+    base := filepath.Base(strings.TrimSpace(assetName))
+    if base == "" || base == "." || base == ".." || base == string(filepath.Separator) || !strings.HasSuffix(strings.ToLower(base), ".zip") {
+        return "update-package.zip"
+    }
+    return base
 }

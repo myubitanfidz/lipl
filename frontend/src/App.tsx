@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { ToastHost, type ToastHostHandle, type ToastTone } from "./components/ToastHost";
+import { UpdateModal } from "./components/UpdateModal";
 import { formatError, liplApi, subscribeWailsEvent } from "./lib/wailsBridge";
 import type { DashboardState, NavPage } from "./types/lipl";
 import { DatabaseView } from "./views/DatabaseView";
@@ -21,6 +22,8 @@ interface WindowVisibilityEvent {
 export default function App() {
   const [page, setPage] = useState<NavPage>("home");
   const [dashboard, setDashboard] = useState<DashboardState | null>(null);
+  const [appVersion, setAppVersion] = useState("");
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [droppedPaths, setDroppedPaths] = useState<string[]>([]);
   const [droppedSQLPath, setDroppedSQLPath] = useState<string | null>(null);
   const [droppedZipPath, setDroppedZipPath] = useState<string | null>(null);
@@ -38,6 +41,17 @@ export default function App() {
 
   const notify = useCallback((tone: ToastTone, message: string) => {
     toastRef.current?.show(tone, message);
+  }, []);
+
+  useEffect(() => {
+    liplApi
+      .GetAppVersion()
+      .then((ver) => {
+        if (ver) {
+          setAppVersion(ver);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -160,14 +174,18 @@ export default function App() {
     liplApi.QuitApp().catch((err) => notify("err", formatError(err)));
   }, [notify]);
 
+  const currentAppVersion = dashboard?.appVersion || appVersion;
+
   return (
     <div className="app-shell">
       <Sidebar
         activePage={page}
         onSelect={setPage}
         dashboard={dashboard}
+        appVersion={currentAppVersion}
         coldStartMs={coldStartMs}
         onToggleMinimizeToTray={handleToggleMinimizeToTray}
+        onOpenUpdater={() => setUpdateModalOpen(true)}
         onQuitApp={handleQuitApp}
       />
 
@@ -202,14 +220,24 @@ export default function App() {
           {(page === "settings" || page === "modules") && (
             <SettingsView
               runtimeRoot={dashboard?.runtimeRoot ?? ""}
+              appVersion={currentAppVersion}
               droppedZipPath={droppedZipPath}
               onConsumeZipDrop={consumeZipDrop}
               onRefreshDashboard={refreshDashboard}
+              onOpenUpdater={() => setUpdateModalOpen(true)}
               onNotify={notify}
             />
           )}
         </div>
       </main>
+
+      <UpdateModal
+        open={updateModalOpen}
+        currentVersion={currentAppVersion}
+        onClose={() => setUpdateModalOpen(false)}
+        onUpdated={() => refreshDashboard()}
+        onNotify={notify}
+      />
 
       <ToastHost ref={toastRef} />
     </div>

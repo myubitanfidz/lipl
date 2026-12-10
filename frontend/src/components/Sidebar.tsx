@@ -4,8 +4,10 @@ interface SidebarProps {
   activePage: NavPage;
   onSelect: (page: NavPage) => void;
   dashboard: DashboardState | null;
+  appVersion?: string;
   coldStartMs: number | null;
   onToggleMinimizeToTray: (enabled: boolean) => void;
+  onOpenUpdater?: () => void;
   onQuitApp: () => void;
 }
 
@@ -21,10 +23,14 @@ export function Sidebar({
   activePage,
   onSelect,
   dashboard,
+  appVersion,
   coldStartMs,
   onToggleMinimizeToTray,
+  onOpenUpdater,
   onQuitApp,
 }: SidebarProps) {
+  const rawVersion = (dashboard?.appVersion || appVersion || "").trim().replace(/^v/i, "");
+  const displayVersion = rawVersion ? `v${rawVersion}` : "...";
   const runningCount = dashboard?.services.filter((s) => s.running).length ?? 0;
   const totalServices = dashboard?.services.length ?? 3;
   const mysqlSvc = dashboard?.services.find((s) => s.id === "mysql");
@@ -48,9 +54,14 @@ export function Sidebar({
         <div className="brand">
           <div className="brand-row">
             <h1 className="brand-title">lipl</h1>
-            <span className="brand-version">
-              {dashboard?.config.version ? `v${dashboard.config.version}` : "v1.0"}
-            </span>
+            <button
+              type="button"
+              className="brand-version brand-version-btn"
+              onClick={onOpenUpdater}
+              title="Cek pembaruan lipl"
+            >
+              {displayVersion}
+            </button>
           </div>
           <p className="brand-sub">Local stack panel</p>
         </div>

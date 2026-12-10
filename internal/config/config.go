@@ -10,6 +10,7 @@ import (
 )
 
 const (
+    AppVersion           = "1.2.0"
     CurrentSchemaVersion = "1.0.0"
     DefaultHTTPPort      = 80
     DefaultHTTPSPort     = 443

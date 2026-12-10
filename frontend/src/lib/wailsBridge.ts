@@ -18,12 +18,17 @@ import type {
   ShareProvider,
   ShareStatus,
   TunnelInfo,
+  UpdateApplyResult,
+  UpdateCheckResult,
   ZipInstallResult,
   ZipPackageInfo,
 } from "../types/lipl";
 
 interface WailsAppBindings {
+  GetAppVersion(): Promise<string>;
   GetDashboardState(): Promise<DashboardState>;
+  CheckForUpdates(): Promise<UpdateCheckResult>;
+  ApplyUpdateAsset(assetName: string, downloadUrl: string): Promise<UpdateApplyResult>;
   RunFirstTimeSetup(): Promise<SetupReport>;
   StartAllServices(): Promise<ActionResult>;
   StopAllServices(): Promise<ActionResult>;
@@ -110,7 +115,10 @@ function getApp(): WailsAppBindings {
 }
 
 export const liplApi: WailsAppBindings = {
+  GetAppVersion: () => getApp().GetAppVersion(),
   GetDashboardState: () => getApp().GetDashboardState(),
+  CheckForUpdates: () => getApp().CheckForUpdates(),
+  ApplyUpdateAsset: (assetName, downloadUrl) => getApp().ApplyUpdateAsset(assetName, downloadUrl),
   RunFirstTimeSetup: () => getApp().RunFirstTimeSetup(),
   StartAllServices: () => getApp().StartAllServices(),
   StopAllServices: () => getApp().StopAllServices(),

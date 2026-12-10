@@ -1,0 +1,356 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
+import type {
+  UpdateAsset,
+  UpdateCheckResult,
+  UpdateProgressEvent,
+} from "../types/lipl";
+
+interface UpdateModalProps {
+  open: boolean;
+  currentVersion: string;
+  onClose: () => void;
+  onUpdated: () => Promise<void> | void;
+  onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
+}
+
+const STAGE_LABELS: Record<string, string> = {
+  downloading: "Mengunduh",
+  validating: "Memvalidasi",
+  extracting: "Mengekstrak",
+  staging: "Mengekstrak",
+  applying: "Menerapkan",
+  restarting: "Memulai ulang...",
+  done: "Selesai",
+};
+
+function formatVersion(raw?: string): string {
+  const cleaned = (raw ?? "").trim().replace(/^v/i, "");
+  return cleaned ? `v${cleaned}` : "—";
+}
+
+function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return "0 B";
+  }
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx += 1;
+  }
+  return `${idx === 0 ? value : value.toFixed(1)} ${units[idx]}`;
+}
+
+function isOutsideDialog(e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLDialogElement): boolean {
+  const rect = dialog.getBoundingClientRect();
+  return (
+    e.clientX < rect.left ||
+    e.clientX > rect.right ||
+    e.clientY < rect.top ||
+    e.clientY > rect.bottom
+  );
+}
+
+/** Modal native <dialog> untuk memeriksa rilis terbaru dan menerapkan pembaruan lipl. */
+export function UpdateModal({
+  open,
+  currentVersion,
+  onClose,
+  onUpdated,
+  onNotify,
+}: UpdateModalProps) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const prevOpenRef = useRef(false);
+  const pressedOutsideRef = useRef(false);
+
+  const [checking, setChecking] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [result, setResult] = useState<UpdateCheckResult | null>(null);
+  const [selectedAssetName, setSelectedAssetName] = useState("");
+  const [progress, setProgress] = useState<UpdateProgressEvent | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const runCheck = useCallback(async () => {
+    setChecking(true);
+    setError(null);
+    try {
+      const res = await liplApi.CheckForUpdates();
+      setResult(res);
+      const assets = res.assets ?? [];
+      setSelectedAssetName((prev) => {
+        if (prev && assets.some((a) => a.name === prev)) {
+          return prev;
+        }
+        return assets[0]?.name ?? "";
+      });
+    } catch (err) {
+      setError(formatError(err));
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) {
+      return;
+    }
+    if (open) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+      if (!prevOpenRef.current) {
+        setProgress(null);
+        setError(null);
+        void runCheck();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+    prevOpenRef.current = open;
+  }, [open, runCheck]);
+
+  useEffect(() => {
+    if (!open && !applying) {
+      return;
+    }
+    return subscribeWailsEvent<UpdateProgressEvent>("updater:progress", (payload) => {
+      if (payload) {
+        setProgress(payload);
+      }
+    });
+  }, [open, applying]);
+
+  const assets: UpdateAsset[] = result?.assets ?? [];
+  const selectedAsset =
+    assets.find((asset) => asset.name === selectedAssetName) ?? assets[0] ?? null;
+
+  const handleApply = async () => {
+    if (!selectedAsset || applying || checking) {
+      return;
+    }
+    setApplying(true);
+    setError(null);
+    setProgress({
+      stage: "downloading",
+      message: `Menyiapkan ${selectedAsset.name}...`,
+      downloaded: 0,
+      total: selectedAsset.size,
+      percent: 0,
+    });
+
+    let keepApplying = false;
+    try {
+      const res = await liplApi.ApplyUpdateAsset(
+        selectedAsset.name,
+        selectedAsset.downloadUrl
+      );
+      if (!res.success) {
+        const msg = res.message || "Gagal menerapkan pembaruan.";
+        setError(msg);
+        onNotify("err", msg);
+        return;
+      }
+
+      if (res.requiresRestart) {
+        keepApplying = true;
+        const msg = res.message || "Pembaruan siap. Memulai ulang aplikasi...";
+        setProgress({
+          stage: "restarting",
+          message: msg,
+          downloaded: selectedAsset.size,
+          total: selectedAsset.size,
+          percent: 100,
+        });
+        onNotify("ok", msg);
+        return;
+      }
+
+      setProgress({
+        stage: "done",
+        message: res.message || "Pembaruan selesai.",
+        downloaded: selectedAsset.size,
+        total: selectedAsset.size,
+        percent: 100,
+      });
+      await onUpdated();
+      onNotify("ok", res.message || "Pembaruan berhasil diterapkan.");
+      onClose();
+    } catch (err) {
+      const msg = formatError(err);
+      setError(msg);
+      onNotify("err", msg);
+    } finally {
+      if (!keepApplying) {
+        setApplying(false);
+      }
+    }
+  };
+
+  let statusPillClass = "pill pill-round pill-muted";
+  let statusPillLabel = "Memeriksa...";
+  if (!checking) {
+    if (error && !result) {
+      statusPillClass = "pill pill-round pill-err";
+      statusPillLabel = "Gagal Memeriksa";
+    } else if (result?.updateAvailable) {
+      statusPillClass = "pill pill-round pill-accent";
+      statusPillLabel = "Tersedia Pembaruan";
+    } else if (result) {
+      statusPillClass = "pill pill-round pill-ok";
+      statusPillLabel = "Sudah Paling Baru";
+    }
+  }
+
+  const stageLabel = progress
+    ? (STAGE_LABELS[progress.stage] ?? progress.stage ?? "Memproses...")
+    : "";
+  const percent = Math.max(0, Math.min(100, Math.round(progress?.percent ?? 0)));
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="update-modal"
+      aria-labelledby="update-modal-title"
+      {...({ closedby: applying ? "none" : "any" } as Record<string, string>)}
+      onCancel={(e) => {
+        if (applying) {
+          e.preventDefault();
+        }
+      }}
+      onClose={() => {
+        if (applying) {
+          dialogRef.current?.showModal();
+          return;
+        }
+        onClose();
+      }}
+      onPointerDown={(e) => {
+        if (applying || "closedBy" in HTMLDialogElement.prototype) {
+          pressedOutsideRef.current = false;
+          return;
+        }
+        const dialog = dialogRef.current;
+        pressedOutsideRef.current = dialog ? isOutsideDialog(e, dialog) : false;
+      }}
+      onPointerUp={(e) => {
+        if (applying || "closedBy" in HTMLDialogElement.prototype) {
+          pressedOutsideRef.current = false;
+          return;
+        }
+        const dialog = dialogRef.current;
+        const wasOutside = pressedOutsideRef.current;
+        pressedOutsideRef.current = false;
+        if (wasOutside && dialog && isOutsideDialog(e, dialog)) {
+          onClose();
+        }
+      }}
+    >
+      <div className="update-modal-card">
+        <header className="update-modal-head">
+          <h1 id="update-modal-title" className="update-modal-title">
+            Pembaruan lipl
+          </h1>
+          <span className={statusPillClass}>{statusPillLabel}</span>
+        </header>
+
+        <div className="update-modal-body">
+          <div className="update-version-grid">
+            <div className="update-version-card">
+              <span className="update-version-label">Versi Terpasang</span>
+              <span className="update-version-value">
+                {formatVersion(result?.currentVersion || currentVersion)}
+              </span>
+            </div>
+            <div className="update-version-card">
+              <span className="update-version-label">Versi Terbaru</span>
+              <span className="update-version-value">
+                {formatVersion(result?.latestVersion)}
+              </span>
+            </div>
+          </div>
+
+          {error && (
+            <div className="notice notice-err" role="alert">
+              <span>{error}</span>
+            </div>
+          )}
+
+          {result && (
+            <>
+              <div className="update-notes-wrap">
+                <span className="update-notes-label">
+                  Catatan Rilis{result.releaseName ? ` — ${result.releaseName}` : ""}
+                </span>
+                <pre className="update-notes">
+                  {result.releaseNotes || "Tidak ada catatan rilis."}
+                </pre>
+              </div>
+
+              {assets.length > 0 && (
+                <div className="form-field update-field">
+                  <label htmlFor="update-asset-select">Paket Pembaruan</label>
+                  <select
+                    id="update-asset-select"
+                    className="input-select"
+                    value={selectedAsset?.name ?? ""}
+                    disabled={checking || applying}
+                    onChange={(e) => setSelectedAssetName(e.target.value)}
+                  >
+                    {assets.map((asset) => (
+                      <option key={asset.name} value={asset.name}>
+                        {`${asset.label} — ${asset.name} (${formatSize(asset.size)})`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
+          )}
+
+          {(applying || progress) && (
+            <div className="progress-wrap">
+              <div className="progress-meta">
+                <span>
+                  {stageLabel}
+                  {progress?.message ? ` — ${progress.message}` : ""}
+                </span>
+                <span>{percent}%</span>
+              </div>
+              <progress className="progress-bar" max={100} value={percent} />
+            </div>
+          )}
+        </div>
+
+        <footer className="update-modal-footer">
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={checking || applying}
+            onClick={() => void runCheck()}
+          >
+            Periksa Ulang
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={applying}
+            onClick={onClose}
+          >
+            Tutup
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={checking || applying || !selectedAsset}
+            onClick={() => void handleApply()}
+          >
+            Unduh &amp; Update Otomatis
+          </button>
+        </footer>
+      </div>
+    </dialog>
+  );
+}

@@ -5,9 +5,11 @@ import { ModulesView } from "./ModulesView";
 
 interface SettingsViewProps {
   runtimeRoot: string;
+  appVersion?: string;
   droppedZipPath?: string | null;
   onConsumeZipDrop?: () => void;
   onRefreshDashboard: () => Promise<void>;
+  onOpenUpdater?: () => void;
   onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
 }
 
@@ -25,11 +27,15 @@ const DEFAULT_FORM: SettingsPayload = {
 
 export function SettingsView({
   runtimeRoot,
+  appVersion,
   droppedZipPath,
   onConsumeZipDrop,
   onRefreshDashboard,
+  onOpenUpdater,
   onNotify,
 }: SettingsViewProps) {
+  const rawVer = (appVersion || "").trim().replace(/^v/i, "");
+  const versionLabel = rawVer ? `v${rawVer}` : "...";
   const [tab, setTab] = useState<"general" | "modules">("general");
   const [form, setForm] = useState<SettingsPayload>(DEFAULT_FORM);
   const [health, setHealth] = useState<HealthReport | null>(null);
@@ -161,6 +167,16 @@ export function SettingsView({
               Modules & PHP
             </button>
           </div>
+
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => onOpenUpdater?.()}
+            title="Cek dan pasang pembaruan lipl"
+          >
+            <span>Cek &amp; Update</span>
+            <span className="pill pill-round pill-muted">{versionLabel}</span>
+          </button>
 
           <button
             type="button"
