@@ -246,6 +246,7 @@ func (a *App) initializeLocked() error {
     if err := a.rebuildVHostGeneratorLocked(); err != nil {
         return err
     }
+    _, _ = vhost.EnsureAdminerAssets(a.adminerDirLocked())
 
     a.rebuildDriversLocked()
     return nil
@@ -697,9 +698,14 @@ func (a *App) ReloadService(serviceID string) error {
 
     a.stateMu.RLock()
     drv, err := a.getDriverLocked(serviceID)
+    vhostGen := a.vhostGen
+    registry := a.registry
     a.stateMu.RUnlock()
     if err != nil {
         return err
+    }
+    if serviceID == "nginx" && vhostGen != nil && registry != nil {
+        _ = vhostGen.SyncAll(registry.List())
     }
     return drv.Reload()
 }

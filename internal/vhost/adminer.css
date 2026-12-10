@@ -1,56 +1,123 @@
-/* Adminer Modern Dashboard Theme (Adminer 4.x & 5.x/6.x)
- * Self-contained, offline-safe, automatic light/dark via prefers-color-scheme.
+/* Adminer Dual-Theme Dashboard (Adminer 4.x & 5.x/6.x)
+ * Self-contained, offline-safe, supports Light / Dark / System via data-theme + prefers-color-scheme fallback.
  */
 
 :root {
-    color-scheme: light;
-    --bg: #fafafa;
+    color-scheme: light dark;
+    --bg: #f8fafc;
+    --panel: #ffffff;
     --surface: #ffffff;
-    --surface-elevated: #f4f4f5;
-    --surface-hover: #f4f4f5;
-    --border: #e4e4e7;
-    --text: #18181b;
-    --text-muted: #71717a;
-    --accent: #3b82f6;
-    --accent-hover: #2563eb;
-    --accent-soft: rgba(59, 130, 246, 0.12);
+    --surface-elevated: #f8fafc;
+    --surface-hover: #f1f5f9;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --text-muted: #64748b;
+    --null-text: #94a3b8;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: rgba(37, 99, 235, 0.1);
     --accent-text: #1d4ed8;
     --danger: #dc2626;
-    --danger-soft: rgba(220, 38, 38, 0.1);
+    --danger-hover: #b91c1c;
+    --danger-soft: rgba(220, 38, 38, 0.08);
+    --danger-border: rgba(220, 38, 38, 0.3);
     --success: #16a34a;
     --success-soft: rgba(22, 163, 74, 0.1);
-    --code-bg: #f4f4f5;
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+    --code-bg: #f1f5f9;
+    --scrollbar-thumb: #cbd5e1;
+    --scrollbar-track: #f1f5f9;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
     --radius: 8px;
     --radius-sm: 6px;
     --radius-pill: 9999px;
     --sidebar-w: 260px;
-    --topbar-h: 52px;
+    --topbar-h: 54px;
+    --control-h: 34px;
     --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) {
         color-scheme: dark;
         --bg: #09090b;
+        --panel: #121215;
         --surface: #18181b;
         --surface-elevated: #1f1f23;
         --surface-hover: #27272a;
         --border: #27272a;
         --text: #f4f4f5;
         --text-muted: #a1a1aa;
+        --null-text: #71717a;
         --accent: #3b82f6;
         --accent-hover: #60a5fa;
         --accent-soft: rgba(59, 130, 246, 0.18);
         --accent-text: #93c5fd;
         --danger: #f87171;
+        --danger-hover: #fca5a5;
         --danger-soft: rgba(248, 113, 113, 0.14);
+        --danger-border: rgba(248, 113, 113, 0.38);
         --success: #4ade80;
         --success-soft: rgba(74, 222, 128, 0.14);
-        --code-bg: #111114;
-        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+        --code-bg: #121215;
+        --scrollbar-thumb: #3f3f46;
+        --scrollbar-track: #121215;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
     }
+}
+
+:root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f8fafc;
+    --panel: #ffffff;
+    --surface: #ffffff;
+    --surface-elevated: #f8fafc;
+    --surface-hover: #f1f5f9;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --text-muted: #64748b;
+    --null-text: #94a3b8;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: rgba(37, 99, 235, 0.1);
+    --accent-text: #1d4ed8;
+    --danger: #dc2626;
+    --danger-hover: #b91c1c;
+    --danger-soft: rgba(220, 38, 38, 0.08);
+    --danger-border: rgba(220, 38, 38, 0.3);
+    --success: #16a34a;
+    --success-soft: rgba(22, 163, 74, 0.1);
+    --code-bg: #f1f5f9;
+    --scrollbar-thumb: #cbd5e1;
+    --scrollbar-track: #f1f5f9;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #09090b;
+    --panel: #121215;
+    --surface: #18181b;
+    --surface-elevated: #1f1f23;
+    --surface-hover: #27272a;
+    --border: #27272a;
+    --text: #f4f4f5;
+    --text-muted: #a1a1aa;
+    --null-text: #71717a;
+    --accent: #3b82f6;
+    --accent-hover: #60a5fa;
+    --accent-soft: rgba(59, 130, 246, 0.18);
+    --accent-text: #93c5fd;
+    --danger: #f87171;
+    --danger-hover: #fca5a5;
+    --danger-soft: rgba(248, 113, 113, 0.14);
+    --danger-border: rgba(248, 113, 113, 0.38);
+    --success: #4ade80;
+    --success-soft: rgba(74, 222, 128, 0.14);
+    --code-bg: #121215;
+    --scrollbar-thumb: #3f3f46;
+    --scrollbar-track: #121215;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 
 *,
@@ -85,13 +152,70 @@ a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+.scrollable:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
 .hidden {
     display: none !important;
+}
+
+/* Thin Scrollbars with Legacy WebKit Fallback */
+#menu,
+.scrollable,
+pre,
+pre.jush,
+code.jush,
+textarea.sqlarea,
+.sqlarea {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+    #menu,
+    .scrollable,
+    pre,
+    pre.jush,
+    code.jush,
+    textarea.sqlarea,
+    .sqlarea {
+        scrollbar-width: auto;
+    }
+
+    #menu::-webkit-scrollbar,
+    .scrollable::-webkit-scrollbar,
+    pre::-webkit-scrollbar,
+    pre.jush::-webkit-scrollbar,
+    code.jush::-webkit-scrollbar,
+    textarea.sqlarea::-webkit-scrollbar,
+    .sqlarea::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+    }
+
+    #menu::-webkit-scrollbar-track,
+    .scrollable::-webkit-scrollbar-track,
+    pre::-webkit-scrollbar-track,
+    pre.jush::-webkit-scrollbar-track,
+    code.jush::-webkit-scrollbar-track,
+    textarea.sqlarea::-webkit-scrollbar-track,
+    .sqlarea::-webkit-scrollbar-track {
+        background: var(--scrollbar-track);
+    }
+
+    #menu::-webkit-scrollbar-thumb,
+    .scrollable::-webkit-scrollbar-thumb,
+    pre::-webkit-scrollbar-thumb,
+    pre.jush::-webkit-scrollbar-thumb,
+    code.jush::-webkit-scrollbar-thumb,
+    textarea.sqlarea::-webkit-scrollbar-thumb,
+    .sqlarea::-webkit-scrollbar-thumb {
+        background: var(--scrollbar-thumb);
+        border-radius: var(--radius-pill);
+    }
 }
 
 /* Fixed Left Sidebar (#menu) */
@@ -102,8 +226,8 @@ textarea:focus-visible {
     bottom: 0;
     width: var(--sidebar-w);
     margin: 0;
-    padding: 0 0 24px 0;
-    background: var(--surface);
+    padding: 0 0 28px 0;
+    background: var(--panel);
     border-right: 1px solid var(--border);
     overflow-y: auto;
     overflow-x: hidden;
@@ -112,7 +236,7 @@ textarea:focus-visible {
 
 #menu h1 {
     margin: 0;
-    padding: 0 16px;
+    padding: 0 18px;
     height: var(--topbar-h);
     display: flex;
     align-items: center;
@@ -121,11 +245,11 @@ textarea:focus-visible {
     font-size: 15px;
     font-weight: 700;
     letter-spacing: -0.01em;
-    background: var(--surface);
+    background: var(--panel);
     border-bottom: 1px solid var(--border);
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: 4;
 }
 
 #menu h1 a,
@@ -138,9 +262,9 @@ textarea:focus-visible {
     font-size: 11px;
     font-weight: 500;
     color: var(--text-muted);
-    background: var(--surface-elevated);
+    background: var(--surface);
     border: 1px solid var(--border);
-    padding: 1px 6px;
+    padding: 2px 7px;
     border-radius: var(--radius-pill);
 }
 
@@ -148,14 +272,14 @@ textarea:focus-visible {
 #dbs,
 #logins {
     margin: 0;
-    padding: 10px 14px;
+    padding: 12px 16px;
     border-bottom: 1px solid var(--border);
 }
 
 #dbs {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
 }
 
 #dbs select {
@@ -164,7 +288,7 @@ textarea:focus-visible {
 
 #menu p a {
     display: inline-block;
-    padding: 4px 8px;
+    padding: 5px 9px;
     margin: 2px 4px 2px 0;
     border-radius: var(--radius-sm);
     color: var(--text-muted);
@@ -182,27 +306,46 @@ textarea:focus-visible {
     background: var(--accent-soft);
 }
 
+/* Sticky Table Filter in Sidebar */
+.lipl-table-filter {
+    position: sticky;
+    top: var(--topbar-h);
+    z-index: 3;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+}
+
+.lipl-table-filter input[type="search"],
+#menu input[type="search"] {
+    width: 100%;
+    height: var(--control-h);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+}
+
 #tables {
     list-style: none;
-    margin: 8px 0;
-    padding: 0 8px;
+    margin: 10px 0;
+    padding: 0 10px;
 }
 
 #tables li {
     display: flex;
     align-items: center;
     gap: 4px;
-    margin: 1px 0;
+    margin: 2px 0;
     padding: 0;
     border-radius: var(--radius-sm);
 }
 
 #tables li a {
     display: block;
-    padding: 5px 8px;
+    padding: 7px 10px;
     border-radius: var(--radius-sm);
     color: var(--text);
     font-size: 13px;
+    line-height: 1.35;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -212,7 +355,7 @@ textarea:focus-visible {
     flex: 0 0 auto;
     color: var(--text-muted);
     font-size: 11px;
-    padding: 4px 6px;
+    padding: 6px 8px;
 }
 
 #tables li a.structure,
@@ -234,7 +377,7 @@ textarea:focus-visible {
     font-weight: 600;
 }
 
-/* Fixed/Sticky Top Bar (#breadcrumb, #lang, .logout) */
+/* Fixed Top Navigation Bar (#breadcrumb, #lipl-theme-switch, #lang, .logout) */
 #breadcrumb {
     position: fixed;
     top: 0;
@@ -242,11 +385,11 @@ textarea:focus-visible {
     right: 0;
     height: var(--topbar-h);
     margin: 0;
-    padding: 0 240px 0 24px;
+    padding: 0 310px 0 28px;
     display: flex;
     align-items: center;
     gap: 6px;
-    background: var(--surface);
+    background: var(--panel);
     border-bottom: 1px solid var(--border);
     color: var(--text-muted);
     font-size: 13px;
@@ -265,11 +408,53 @@ textarea:focus-visible {
     color: var(--accent);
 }
 
+#lipl-theme-switch {
+    position: fixed;
+    top: 10px;
+    right: 112px;
+    height: var(--control-h);
+    padding: 3px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    z-index: 26;
+}
+
+body:not(:has(.logout)) #lipl-theme-switch {
+    right: 16px;
+}
+
+#lipl-theme-switch button {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+#lipl-theme-switch button:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+}
+
+#lipl-theme-switch button.active {
+    color: #ffffff;
+    background: var(--accent);
+}
+
 #lang {
     position: fixed;
     top: 10px;
-    right: 110px;
-    height: 32px;
+    right: 296px;
+    height: var(--control-h);
     margin: 0;
     padding: 0;
     display: flex;
@@ -280,8 +465,12 @@ textarea:focus-visible {
     z-index: 25;
 }
 
+body:not(:has(.logout)) #lang {
+    right: 200px;
+}
+
 #lang select {
-    height: 32px;
+    height: var(--control-h);
     padding: 0 8px;
     font-size: 12px;
 }
@@ -297,11 +486,12 @@ textarea:focus-visible {
 
 .logout input[type="submit"],
 .logout button {
-    height: 32px;
+    height: var(--control-h);
+    min-height: var(--control-h);
     padding: 0 12px;
     font-size: 12px;
     font-weight: 500;
-    background: var(--surface-elevated);
+    background: var(--surface);
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -310,7 +500,7 @@ textarea:focus-visible {
 
 .logout input[type="submit"]:hover,
 .logout button:hover {
-    border-color: var(--danger);
+    border-color: var(--danger-border);
     color: var(--danger);
     background: var(--danger-soft);
 }
@@ -318,12 +508,13 @@ textarea:focus-visible {
 /* Main Content Area (#content) */
 #content {
     margin: var(--topbar-h) 0 0 var(--sidebar-w);
-    padding: 24px 28px 64px;
+    padding: 26px 30px 72px;
     min-height: calc(100vh - var(--topbar-h));
+    min-width: 0;
 }
 
 #content h2 {
-    margin: 0 0 16px 0;
+    margin: 0 0 18px 0;
     padding: 0;
     font-size: 20px;
     font-weight: 700;
@@ -346,14 +537,15 @@ textarea:focus-visible {
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    margin: 0 0 18px 0;
+    margin: 0 0 20px 0;
     padding: 0;
 }
 
 .links a {
     display: inline-flex;
     align-items: center;
-    padding: 6px 13px;
+    min-height: 32px;
+    padding: 5px 13px;
     font-size: 13px;
     font-weight: 500;
     color: var(--text);
@@ -379,7 +571,7 @@ textarea:focus-visible {
 .message,
 .error {
     margin: 0 0 16px 0;
-    padding: 10px 14px;
+    padding: 11px 14px;
     border-radius: var(--radius);
     font-size: 13px;
     border: 1px solid transparent;
@@ -393,7 +585,7 @@ textarea:focus-visible {
 
 .error {
     background: var(--danger-soft);
-    border-color: var(--danger);
+    border-color: var(--danger-border);
     color: var(--danger);
 }
 
@@ -403,7 +595,7 @@ fieldset {
     vertical-align: top;
     margin: 0 12px 14px 0;
     padding: 12px 14px;
-    background: var(--surface);
+    background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     min-width: 0;
@@ -433,16 +625,29 @@ input[type="number"],
 input[type="email"],
 input[type="url"],
 input:not([type]),
-select,
+select {
+    height: var(--control-h);
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0 10px;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.4;
+    vertical-align: middle;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
 textarea {
     background: var(--bg);
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 6px 10px;
+    padding: 8px 10px;
     font-family: inherit;
     font-size: 13px;
-    line-height: 1.4;
+    line-height: 1.45;
     vertical-align: middle;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -451,6 +656,8 @@ input[type="text"]:hover,
 input[type="password"]:hover,
 input[type="search"]:hover,
 input[type="number"]:hover,
+input[type="email"]:hover,
+input[type="url"]:hover,
 input:not([type]):hover,
 select:hover,
 textarea:hover {
@@ -464,6 +671,7 @@ input[type="radio"] {
     cursor: pointer;
 }
 
+/* Action Button Hierarchy */
 input[type="submit"],
 input[type="button"],
 button {
@@ -471,12 +679,13 @@ button {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 6px 14px;
+    min-height: var(--control-h);
+    padding: 0 14px;
     font-family: inherit;
     font-size: 13px;
     font-weight: 500;
     color: var(--text);
-    background: var(--surface-elevated);
+    background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     cursor: pointer;
@@ -491,30 +700,74 @@ button:hover {
     border-color: var(--accent);
 }
 
+/* Primary Actions */
 input[type="submit"].default,
 input[type="submit"][value="Login"],
 input[type="submit"][value="Save"],
 input[type="submit"][value="Execute"],
-input[type="submit"][value="Select"] {
+input[type="submit"][value="Select"],
+input[type="submit"][value="Search"],
+input[type="submit"][value="Insert"],
+input[type="submit"][name="save"] {
     background: var(--accent);
     border-color: var(--accent);
     color: #ffffff;
+    font-weight: 600;
 }
 
 input[type="submit"].default:hover,
 input[type="submit"][value="Login"]:hover,
 input[type="submit"][value="Save"]:hover,
 input[type="submit"][value="Execute"]:hover,
-input[type="submit"][value="Select"]:hover {
+input[type="submit"][value="Select"]:hover,
+input[type="submit"][value="Search"]:hover,
+input[type="submit"][value="Insert"]:hover,
+input[type="submit"][name="save"]:hover {
     background: var(--accent-hover);
     border-color: var(--accent-hover);
 }
 
-/* Data Tables */
+/* Destructive Actions (Drop / Truncate / Delete) */
+input[type="submit"][name="drop"],
+input[type="submit"][name="truncate"],
+input[type="submit"][name="delete"],
+input[type="submit"][value="Drop"],
+input[type="submit"][value="Truncate"],
+input[type="submit"][value="Delete"] {
+    background: var(--danger-soft);
+    border-color: var(--danger-border);
+    color: var(--danger);
+    font-weight: 600;
+}
+
+input[type="submit"][name="drop"]:hover,
+input[type="submit"][name="truncate"]:hover,
+input[type="submit"][name="delete"]:hover,
+input[type="submit"][value="Drop"]:hover,
+input[type="submit"][value="Truncate"]:hover,
+input[type="submit"][value="Delete"]:hover {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #ffffff;
+}
+
+/* Data & Structure Tables */
 .scrollable {
-    overflow-x: auto;
+    display: block;
+    overflow: auto;
     max-width: 100%;
+    max-height: calc(100vh - 210px);
+    margin: 0 0 18px 0;
+    border: 1px solid var(--border);
     border-radius: var(--radius);
+    background: var(--surface);
+}
+
+.scrollable > table {
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    min-width: 100%;
 }
 
 table {
@@ -525,15 +778,14 @@ table {
     border: 1px solid var(--border);
     border-radius: var(--radius);
     font-size: 13px;
+    line-height: 1.45;
     font-variant-numeric: tabular-nums;
-    overflow: hidden;
 }
 
 table.layout {
     background: transparent;
     border: none;
     border-radius: 0;
-    overflow: visible;
 }
 
 table.layout td,
@@ -543,13 +795,28 @@ table.layout th {
     padding: 6px 10px 6px 0;
 }
 
-thead th,
-th {
-    background: var(--surface-elevated);
+thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel);
     color: var(--text-muted);
     font-weight: 600;
     text-align: left;
     padding: 9px 12px;
+    line-height: 1.45;
+    border-bottom: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    white-space: nowrap;
+}
+
+th {
+    background: var(--panel);
+    color: var(--text-muted);
+    font-weight: 600;
+    text-align: left;
+    padding: 9px 12px;
+    line-height: 1.45;
     border-bottom: 1px solid var(--border);
     border-right: 1px solid var(--border);
     white-space: nowrap;
@@ -562,7 +829,8 @@ td:last-child {
 }
 
 td {
-    padding: 8px 12px;
+    padding: 9px 12px;
+    line-height: 1.45;
     border-bottom: 1px solid var(--border);
     border-right: 1px solid var(--border);
     vertical-align: top;
@@ -588,6 +856,16 @@ td.number,
 th.number {
     text-align: right;
     font-variant-numeric: tabular-nums;
+}
+
+/* Distinct NULL rendering */
+td > i,
+td > em,
+td .null,
+.null {
+    font-style: italic;
+    color: var(--null-text);
+    font-size: 12px;
 }
 
 /* SQL Editor & Code Blocks */
@@ -626,12 +904,13 @@ code.jush {
 textarea.sqlarea,
 .sqlarea {
     width: 100%;
-    min-height: 180px;
+    min-height: 160px;
     padding: 12px 14px;
     background: var(--code-bg);
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: var(--radius);
+    line-height: 1.55;
     resize: vertical;
 }
 
@@ -643,7 +922,7 @@ textarea.sqlarea,
     gap: 6px;
     margin: 14px 0;
     padding: 8px 12px;
-    background: var(--surface);
+    background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     font-variant-numeric: tabular-nums;
@@ -651,7 +930,7 @@ textarea.sqlarea,
 
 .pages a,
 .pages strong {
-    padding: 3px 8px;
+    padding: 4px 9px;
     border-radius: var(--radius-sm);
 }
 
@@ -665,7 +944,7 @@ textarea.sqlarea,
     bottom: 0;
     margin-top: 16px;
     padding: 10px 14px;
-    background: var(--surface);
+    background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--shadow-sm);
@@ -675,7 +954,7 @@ textarea.sqlarea,
 /* Adminer column popup helper */
 .js .column {
     position: absolute;
-    background: var(--surface);
+    background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     padding: 4px 6px;
@@ -694,7 +973,8 @@ textarea.sqlarea,
         padding-bottom: 12px;
     }
 
-    #menu h1 {
+    #menu h1,
+    .lipl-table-filter {
         position: static;
     }
 
@@ -707,6 +987,11 @@ textarea.sqlarea,
         min-height: 44px;
         padding: 10px 16px;
         white-space: normal;
+    }
+
+    #lipl-theme-switch {
+        position: static;
+        margin: 10px 16px 0;
     }
 
     #lang {
@@ -733,9 +1018,7 @@ textarea.sqlarea,
         margin-right: 0;
     }
 
-    table {
-        display: block;
-        overflow-x: auto;
-        max-width: 100%;
+    .scrollable {
+        max-height: none;
     }
 }

@@ -1144,6 +1144,13 @@ func (m *Manager) drainOutput(
             }
         }
     }
+    if scanErr := scanner.Err(); scanErr != nil {
+        errLine := fmt.Sprintf("tunnel output read error: %v", scanErr)
+        entry.appendTail(errLine)
+        if logFile != nil {
+            _, _ = fmt.Fprintf(logFile, "[%s] %s\n", entry.info.Domain, errLine)
+        }
+    }
 }
 
 func (m *Manager) waitExit(

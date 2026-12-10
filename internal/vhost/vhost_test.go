@@ -417,7 +417,16 @@ func assertValidAdminerCSS(t *testing.T, cssPath string) {
         "#menu",
         "#breadcrumb",
         "prefers-color-scheme: dark",
+        `:root[data-theme="dark"]`,
+        `:root[data-theme="light"]`,
+        "#09090b",
+        "#f8fafc",
+        "position: sticky;",
         "tabular-nums",
+        "scrollbar-width: thin;",
+        "@supports not (scrollbar-color: auto)",
+        "min-height: 160px;",
+        `[value="Drop"]`,
         "@media",
     } {
         if !strings.Contains(css, token) {
@@ -429,35 +438,65 @@ func assertValidAdminerCSS(t *testing.T, cssPath string) {
 func TestEnsureAdminerLauncherWritesThemeCSS(t *testing.T) {
     t.Run("fresh_dir", func(t *testing.T) {
         adminerDir := t.TempDir()
-        if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte("<?php // stub"), 0o644); err != nil {
+        adminerOrig := "<?php // original adminer"
+        if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte(adminerOrig), 0o644); err != nil {
             t.Fatalf("gagal membuat stub adminer.php: %v", err)
         }
 
-        ok, err := EnsureAdminerLauncher(adminerDir)
+        ok, err := EnsureAdminerAssets(adminerDir)
         if err != nil || !ok {
-            t.Fatalf("EnsureAdminerLauncher gagal: ok=%v err=%v", ok, err)
+            t.Fatalf("EnsureAdminerAssets gagal: ok=%v err=%v", ok, err)
         }
-        if !fileExists(filepath.Join(adminerDir, "index.php")) {
-            t.Fatalf("index.php seharusnya dibuat")
+        indexRaw, err := os.ReadFile(filepath.Join(adminerDir, "index.php"))
+        if err != nil {
+            t.Fatalf("index.php seharusnya dibuat: %v", err)
+        }
+        indexContent := string(indexRaw)
+        for _, token := range []string{
+            "lipl_adminer_theme",
+            "data-theme",
+            "ob_start",
+            "Cerah",
+            "Gelap",
+            "Sistem",
+            "require __DIR__ . '/adminer.php';",
+        } {
+            if !strings.Contains(indexContent, token) {
+                t.Fatalf("index.php seharusnya memuat %q", token)
+            }
         }
         assertValidAdminerCSS(t, filepath.Join(adminerDir, "adminer.css"))
+
+        gotAdminer, err := os.ReadFile(filepath.Join(adminerDir, "adminer.php"))
+        if err != nil || string(gotAdminer) != adminerOrig {
+            t.Fatalf("adminer.php asli tidak boleh dimodifikasi")
+        }
     })
 
-    t.Run("existing_lipl_managed_index", func(t *testing.T) {
+    t.Run("updates_stale_lipl_managed_assets", func(t *testing.T) {
         adminerDir := t.TempDir()
         if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte("<?php // stub"), 0o644); err != nil {
             t.Fatalf("gagal membuat stub adminer.php: %v", err)
         }
         indexPath := filepath.Join(adminerDir, "index.php")
-        if err := os.WriteFile(indexPath, []byte(adminerLauncherPHP), 0o644); err != nil {
-            t.Fatalf("gagal membuat index.php bawaan: %v", err)
+        cssPath := filepath.Join(adminerDir, "adminer.css")
+        staleIndex := "<?php\n// LIPL_ADMINER_LAUNCHER\ninclude __DIR__ . '/adminer.php';\n"
+        if err := os.WriteFile(indexPath, []byte(staleIndex), 0o644); err != nil {
+            t.Fatalf("gagal membuat index.php lama: %v", err)
+        }
+        if err := os.WriteFile(cssPath, []byte("/* stale */"), 0o644); err != nil {
+            t.Fatalf("gagal membuat adminer.css lama: %v", err)
         }
 
         ok, err := EnsureAdminerLauncher(adminerDir)
         if err != nil || !ok {
-            t.Fatalf("EnsureAdminerLauncher gagal saat index.php bawaan sudah ada: ok=%v err=%v", ok, err)
+            t.Fatalf("EnsureAdminerLauncher gagal memperbarui aset lama: ok=%v err=%v", ok, err)
         }
-        assertValidAdminerCSS(t, filepath.Join(adminerDir, "adminer.css"))
+        gotIndex, err := os.ReadFile(indexPath)
+        if err != nil || string(gotIndex) != adminerLauncherPHP {
+            t.Fatalf("index.php kelolaan lipl seharusnya diperbarui otomatis")
+        }
+        assertValidAdminerCSS(t, cssPath)
     })
 
     t.Run("existing_custom_user_index", func(t *testing.T) {
