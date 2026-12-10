@@ -10,6 +10,9 @@ import (
     "strings"
     "testing"
     "time"
+
+    "lipl/internal/project"
+    "lipl/internal/sys"
     "lipl/internal/vhost"
 )
 
@@ -351,5 +354,108 @@ func TestSecurityValidateExternalURLAndOpenFolderInExplorer(t *testing.T) {
     }
     if err := app.OpenFolderInExplorer(filepath.Join(t.TempDir(), "missing")); err == nil {
         t.Fatalf("OpenFolderInExplorer seharusnya menolak path yang tidak ada")
+    }
+}
+
+func TestAppV130ProjectDevToolsPHPQuickAndSafeCreate(t *testing.T) {
+    baseDir := t.TempDir()
+    runtimeRoot := filepath.Join(baseDir, "runtime")
+
+    // Siapkan PHP stub agar php.ini bisa diinisialisasi dan diuji.
+    phpVerDir := filepath.Join(runtimeRoot, "bin", "php", "php-8.4.7")
+    if err := os.MkdirAll(phpVerDir, 0o755); err != nil {
+        t.Fatalf("gagal membuat folder PHP stub: %v", err)
+    }
+    _ = os.WriteFile(filepath.Join(phpVerDir, "php.exe"), []byte("cli"), 0o644)
+    _ = os.WriteFile(filepath.Join(phpVerDir, "php-cgi.exe"), []byte("cgi"), 0o644)
+    _ = os.WriteFile(filepath.Join(phpVerDir, "php.ini-development"), []byte("[PHP]\r\n; penting\r\nupload_max_filesize = 2M\r\npost_max_size = 8M\r\nmemory_limit = 128M\r\ndisplay_errors = Off\r\n"), 0o644)
+
+    app := newAppWithRuntimeRoot(runtimeRoot)
+    app.runHostsHelper = func(context.Context, string, string, []string) error {
+        return vhost.ErrUACCancelled
+    }
+
+    if _, err := sys.SwitchPHPVersion(filepath.Join(runtimeRoot, "bin", "php"), "php-8.4.7"); err != nil {
+        t.Fatalf("SwitchPHPVersion gagal: %v", err)
+    }
+
+    // 1. GetPHPQuickConfig & UpdatePHPQuickConfig
+    quickCfg, err := app.GetPHPQuickConfig()
+    if err != nil {
+        t.Fatalf("GetPHPQuickConfig gagal: %v", err)
+    }
+    if quickCfg.UploadMaxFilesize != "64M" || quickCfg.PostMaxSize != "64M" {
+        t.Fatalf("default PHPQuickConfig tidak sesuai dev defaults: %+v", quickCfg)
+    }
+
+    updatedQuick, err := app.UpdatePHPQuickConfig(sys.PHPQuickConfig{
+        UploadMaxFilesize: "256M",
+        MemoryLimit:       "512M",
+        DisplayErrors:     true,
+    })
+    if err != nil {
+        t.Fatalf("UpdatePHPQuickConfig gagal: %v", err)
+    }
+    if updatedQuick.PostMaxSize != "256M" || !updatedQuick.DisplayErrors {
+        t.Fatalf("UpdatePHPQuickConfig hasil tidak sinkron: %+v", updatedQuick)
+    }
+    if _, err := app.UpdatePHPQuickConfig(sys.PHPQuickConfig{
+        UploadMaxFilesize: "256M\nevil=1",
+        MemoryLimit:       "512M",
+    }); err == nil {
+        t.Fatalf("UpdatePHPQuickConfig seharusnya menolak nilai injeksi newline")
+    }
+
+    // 2. Security boundary: OpenProjectTerminal & OpenProjectInVSCode menolak path tidak terdaftar
+    unregisteredDir := filepath.Join(baseDir, "outside-project")
+    if err := os.MkdirAll(unregisteredDir, 0o755); err != nil {
+        t.Fatalf("gagal membuat folder luar: %v", err)
+    }
+    if err := app.OpenProjectTerminal(unregisteredDir); err == nil {
+        t.Fatalf("OpenProjectTerminal seharusnya menolak folder yang belum terdaftar di registry")
+    }
+    if err := app.OpenProjectInVSCode(unregisteredDir); err == nil {
+        t.Fatalf("OpenProjectInVSCode seharusnya menolak folder yang belum terdaftar di registry")
+    }
+
+    // 3. CreateProject starter + auto-DB saat MySQL belum terpasang -> warning jujur tanpa merusak proyek
+    projectsParent := filepath.Join(baseDir, "www")
+    res, err := app.CreateProject(project.CreateRequest{
+        Name:      "toko-baru",
+        Template:  "starter",
+        ParentDir: projectsParent,
+        CreateDB:  true,
+        DBName:    "toko_baru",
+    })
+    if err != nil {
+        t.Fatalf("CreateProject starter gagal: %v", err)
+    }
+    if res.Project.Domain != "toko-baru.test" || res.DBCreated {
+        t.Fatalf("hasil CreateProject starter tidak sesuai: %+v", res)
+    }
+    if len(res.Warnings) == 0 {
+        t.Fatalf("seharusnya ada warning jujur ketika auto-DB gagal saat MySQL belum terpasang")
+    }
+    if _, err := os.Stat(filepath.Join(projectsParent, "toko-baru", "index.php")); err != nil {
+        t.Fatalf("index.php starter tidak terbentuk: %v", err)
+    }
+
+    // Path traversal / nama tidak valid ditolak
+    if _, err := app.CreateProject(project.CreateRequest{
+        Name:      "../evil",
+        Template:  "empty",
+        ParentDir: projectsParent,
+    }); err == nil {
+        t.Fatalf("CreateProject seharusnya menolak nama proyek dengan path traversal")
+    }
+
+    // 4. IsRootCATrusted() tidak panic dan mengembalikan bool deterministik
+    if app.IsRootCATrusted() {
+        t.Fatalf("IsRootCATrusted seharusnya false untuk CA yang belum terpasang")
+    }
+
+    // Pastikan app.json tetap valid setelah seluruh operasi parsial
+    if _, err := app.GetSettings(); err != nil {
+        t.Fatalf("GetSettings gagal setelah rangkaian CreateProject: %v", err)
     }
 }
