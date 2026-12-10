@@ -177,8 +177,7 @@ func BenchmarkManagerFindBinaryCached(b *testing.B) {
     _ = mgr.FindBinary()
 
     b.ReportAllocs()
-    b.ResetTimer()
-    for i := 0; i < b.N; i++ {
+    for b.Loop() {
         if mgr.FindBinary() == "" {
             b.Fatal("expected cached binary path")
         }
