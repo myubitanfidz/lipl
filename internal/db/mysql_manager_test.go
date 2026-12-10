@@ -4,10 +4,20 @@ package db
 
 import (
     "context"
+    "io"
     "os"
     "path/filepath"
+    "strings"
     "testing"
 )
+
+func TestMain(m *testing.M) {
+    if outPath := os.Getenv("LIPL_MYSQL_HELPER_ARGS_FILE"); outPath != "" {
+        _ = os.WriteFile(outPath, []byte(strings.Join(os.Args[1:], "\n")), 0o644)
+        os.Exit(0)
+    }
+    os.Exit(m.Run())
+}
 
 func TestValidateDatabaseNameSafety(t *testing.T) {
     validNames := []string{"laravel_lipl", "uks_digital_2026", "app1"}
@@ -63,5 +73,61 @@ func TestImportSQLValidatesInputBeforeRunningBinary(t *testing.T) {
     }
     if err := mgr.ImportSQL(context.Background(), "mysql", txtFile); err == nil {
         t.Fatalf("ImportSQL seharusnya menolak database sistem mysql")
+    }
+}
+
+func TestCreateDatabaseIfNotExists(t *testing.T) {
+    binDir := t.TempDir()
+    mgr := NewMySQLManager(MySQLManagerConfig{MySQLBinDir: binDir})
+
+    for _, invalid := range []string{"", "mysql", "information_schema", "bad-name", "app; DROP TABLE x"} {
+        if err := mgr.CreateDatabaseIfNotExists(context.Background(), invalid); err == nil {
+            t.Fatalf("CreateDatabaseIfNotExists seharusnya menolak nama %q", invalid)
+        }
+    }
+
+    // Without mysql.exe, should return missing binary error.
+    if err := mgr.CreateDatabaseIfNotExists(context.Background(), "laravel_app"); err == nil {
+        t.Fatalf("seharusnya gagal jika mysql.exe tidak ada")
+    }
+
+    // Copy current test executable as fake mysql.exe to verify exact CLI args.
+    selfExe, err := os.Executable()
+    if err != nil {
+        t.Fatalf("os.Executable gagal: %v", err)
+    }
+    src, err := os.Open(selfExe)
+    if err != nil {
+        t.Fatalf("buka executable gagal: %v", err)
+    }
+    defer func() { _ = src.Close() }()
+
+    fakeMySQL := filepath.Join(binDir, "mysql.exe")
+    dst, err := os.OpenFile(fakeMySQL, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+    if err != nil {
+        t.Fatalf("buat fake mysql.exe gagal: %v", err)
+    }
+    if _, err := io.Copy(dst, src); err != nil {
+        _ = dst.Close()
+        t.Fatalf("salin fake mysql.exe gagal: %v", err)
+    }
+    if err := dst.Close(); err != nil {
+        t.Fatalf("tutup fake mysql.exe gagal: %v", err)
+    }
+
+    argsOut := filepath.Join(t.TempDir(), "args.txt")
+    t.Setenv("LIPL_MYSQL_HELPER_ARGS_FILE", argsOut)
+
+    if err := mgr.CreateDatabaseIfNotExists(context.Background(), "toko_online"); err != nil {
+        t.Fatalf("CreateDatabaseIfNotExists gagal: %v", err)
+    }
+
+    rawArgs, err := os.ReadFile(argsOut)
+    if err != nil {
+        t.Fatalf("gagal membaca output argumen helper: %v", err)
+    }
+    wantSQL := "CREATE DATABASE IF NOT EXISTS `toko_online` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+    if !strings.Contains(string(rawArgs), wantSQL) {
+        t.Fatalf("argumen SQL tidak sesuai.\ndapat:\n%s\nharap memuat:\n%s", string(rawArgs), wantSQL)
     }
 }

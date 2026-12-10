@@ -115,6 +115,15 @@ func (m *MySQLManager) ListDatabases(ctx context.Context) ([]DatabaseInfo, error
 
 // CreateDatabase membuat database baru dengan charset utf8mb4_unicode_ci (standar Laravel).
 func (m *MySQLManager) CreateDatabase(ctx context.Context, name string) error {
+    return m.createDatabase(ctx, name, false)
+}
+
+// CreateDatabaseIfNotExists membuat database baru secara idempoten dengan charset utf8mb4_unicode_ci.
+func (m *MySQLManager) CreateDatabaseIfNotExists(ctx context.Context, name string) error {
+    return m.createDatabase(ctx, name, true)
+}
+
+func (m *MySQLManager) createDatabase(ctx context.Context, name string, ifNotExists bool) error {
     if err := ValidateDatabaseName(name); err != nil {
         return err
     }
@@ -122,7 +131,11 @@ func (m *MySQLManager) CreateDatabase(ctx context.Context, name string) error {
     runCtx, cancel := ensureTimeout(ctx, dbQueryTimeout)
     defer cancel()
 
-    sqlStmt := fmt.Sprintf("CREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", strings.TrimSpace(name))
+    clause := ""
+    if ifNotExists {
+        clause = "IF NOT EXISTS "
+    }
+    sqlStmt := fmt.Sprintf("CREATE DATABASE %s`%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", clause, strings.TrimSpace(name))
     args := append(m.baseClientArgs(), "-e", sqlStmt)
     _, stderr, err := m.runCLI(runCtx, m.mysqlExe(), args...)
     if err != nil {
