@@ -127,6 +127,11 @@ func (m *Manager) Status() Status {
     }
 }
 
+// IsRootCATrusted mengembalikan true bila sertifikat Root CA lokal ada dan dipercaya oleh Windows Root Store.
+func (m *Manager) IsRootCATrusted() bool {
+    return m.Status().RootTrusted
+}
+
 // EnsureRootCA memuat Root CA yang sudah ada atau mencetak pasangan Root CA baru
 // bila belum tersedia atau mendekati masa kedaluwarsa.
 func (m *Manager) EnsureRootCA() (CertPair, error) {

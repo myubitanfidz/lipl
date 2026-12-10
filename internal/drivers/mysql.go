@@ -170,7 +170,16 @@ func (d *MySQLDriver) Start() error {
         return fmt.Errorf("gagal memeriksa port MySQL %d: %w", d.cfg.Port, err)
     }
     if portStatus.InUse {
-        return fmt.Errorf("port MySQL %d sedang dipakai oleh %s (PID %d)", portStatus.Port, portStatus.ProcessName, portStatus.PID)
+        return &core.PortConflictError{
+            Info: core.PortConflictInfo{
+                ServiceID:   mysqlProcessID,
+                ServiceName: "MySQL",
+                Port:        portStatus.Port,
+                PID:         portStatus.PID,
+                ProcessName: portStatus.ProcessName,
+                Message:     fmt.Sprintf("port MySQL %d sedang dipakai oleh %s (PID %d)", portStatus.Port, portStatus.ProcessName, portStatus.PID),
+            },
+        }
     }
 
     _, err = d.pm.Start(core.ProcessSpec{

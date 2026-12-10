@@ -215,7 +215,16 @@ func (d *NginxDriver) Start() error {
         return fmt.Errorf("gagal memeriksa port HTTP %d: %w", d.cfg.HTTPPort, err)
     }
     if portStatus.InUse {
-        return fmt.Errorf("port %d sedang dipakai oleh %s (PID %d)", portStatus.Port, portStatus.ProcessName, portStatus.PID)
+        return &core.PortConflictError{
+            Info: core.PortConflictInfo{
+                ServiceID:   nginxProcessID,
+                ServiceName: "Nginx",
+                Port:        portStatus.Port,
+                PID:         portStatus.PID,
+                ProcessName: portStatus.ProcessName,
+                Message:     fmt.Sprintf("port %d sedang dipakai oleh %s (PID %d)", portStatus.Port, portStatus.ProcessName, portStatus.PID),
+            },
+        }
     }
 
     _, err = d.pm.Start(core.ProcessSpec{
