@@ -1,4 +1,4 @@
-# Laporan audit performa dan efisiensi `lipl` v1.0.0
+# Laporan audit performa dan efisiensi `HavenAMP` v1.0.0
 
 Audit ini dilakukan secara read-only terhadap kode sumber dan konfigurasi runtime di mesin Windows lokal pada `2026-12-04`. Tidak ada kode produksi, `go.mod`, `package.json`, maupun file di `build/bin/runtime/` yang diubah.
 
@@ -6,7 +6,7 @@ Audit ini dilakukan secara read-only terhadap kode sumber dan konfigurasi runtim
 
 ### Alur kerja runtime (`/how`)
 
-Aplikasi berjalan sebagai binary Wails v2 (`lipl.exe`) yang memuat antarmuka React TypeScript di dalam WebView2 (`msedgewebview2.exe`). Setiap aksi pengguna dan timer polling di frontend memanggil metode Go pada struct `App` lewat IPC Wails (`window.go.main.App`). Di backend, hampir seluruh metode publik mengambil lock tunggal `App.mu` sebelum meneruskan kerja ke `ProcessManager`, driver layanan (`NginxDriver`, `PHPDriver`, `MySQLDriver`), manajer vhost/SSL/tunnel/database, atau helper elevasi UAC (`lipl-hosts.exe`). Driver kemudian menyalakan, memeriksa, dan menghentikan subprocess native Windows (`php-cgi.exe` x4, `nginx.exe`, `mysqld.exe`, `cloudflared.exe`) serta memanggil utilitas OS (`netstat`, `tasklist`, `taskkill`, `certutil`, `powershell`).
+Aplikasi berjalan sebagai binary Wails v2 (`HavenAMP.exe`) yang memuat antarmuka React TypeScript di dalam WebView2 (`msedgewebview2.exe`). Setiap aksi pengguna dan timer polling di frontend memanggil metode Go pada struct `App` lewat IPC Wails (`window.go.main.App`). Di backend, hampir seluruh metode publik mengambil lock tunggal `App.mu` sebelum meneruskan kerja ke `ProcessManager`, driver layanan (`NginxDriver`, `PHPDriver`, `MySQLDriver`), manajer vhost/SSL/tunnel/database, atau helper elevasi UAC (`havenamp-hosts.exe`). Driver kemudian menyalakan, memeriksa, dan menghentikan subprocess native Windows (`php-cgi.exe` x4, `nginx.exe`, `mysqld.exe`, `cloudflared.exe`) serta memanggil utilitas OS (`netstat`, `tasklist`, `taskkill`, `certutil`, `powershell`).
 
 ### Verdict arsitektur (`/how` critique mode)
 
@@ -44,8 +44,8 @@ Perhitungan melewati junction `runtime\bin\php\current` agar file PHP tidak terh
 
 | Lokasi | Jumlah file | Ukuran disk | Catatan |
 |---|---:|---:|---|
-| `build\bin\lipl.exe` | 1 | 12,40 MB | 13.005.312 byte |
-| `build\bin\lipl-hosts.exe` | 1 | 3,18 MB | 3.338.240 byte |
+| `build\bin\HavenAMP.exe` | 1 | 12,40 MB | 13.005.312 byte |
+| `build\bin\havenamp-hosts.exe` | 1 | 3,18 MB | 3.338.240 byte |
 | `runtime\bin\mysql` | 194 | 304,16 MB | MySQL 8.4.13 |
 | `runtime\bin\php` | 73 | 94,63 MB | PHP 8.5.13 NTS |
 | `runtime\bin\nginx` | 12 | 6,34 MB | Nginx 1.30.8 |
@@ -72,7 +72,7 @@ Aset tidak terpakai di `frontend\src\assets\` (`logo-universal.png` 136,42 KB, `
 |---|---:|---:|---:|---:|---:|
 | `netstat -ano -p tcp` | 44,8 | 57,7 | 60,9 | 73,0 | 6.485 |
 | `tasklist /FI "PID eq <pid>" /FO CSV /NH` | 300,0 | 376,5 | 357,3 | 402,0 | 51 |
-| `certutil -verifystore Root "lipl Local Development Root CA"` | 53,5 | 67,2 | 70,2 | 94,9 | 159 |
+| `certutil -verifystore Root "HavenAMP Local Root CA"` | 53,5 | 67,2 | 70,2 | 94,9 | 159 |
 | `nginx.exe -v` | 31,8 | 43,5 | 49,0 | 69,6 | 29 |
 | `nginx.exe -t` | 40,5 | 46,9 | 49,1 | 58,3 | 254 |
 | `php-cgi.exe -v` | 74,7 | 100,8 | 94,8 | 106,4 | 249 |
@@ -97,9 +97,9 @@ Aset tidak terpakai di `frontend\src\assets\` (`logo-universal.png` 136,42 KB, `
 
 | Proses | Jumlah proses | Idle WS (MB) | Idle PM (MB) | Idle CPU (jendela ukur) | Pasca-beban WS (MB) | Pasca-beban PM (MB) |
 |---|---:|---:|---:|---:|---:|---:|
-| `lipl.exe` | 1 | 31,66 | 53,06 | 0,00% (10s) | n/a | n/a |
-| `msedgewebview2.exe` (anak `lipl.exe`) | 6 | 329,85 | 195,62 | 0,00% (10s) | n/a | n/a |
-| **Subtotal UI (`lipl.exe` + WebView2)** | **7** | **361,51** | **248,68** | **0,00%** | n/a | n/a |
+| `HavenAMP.exe` | 1 | 31,66 | 53,06 | 0,00% (10s) | n/a | n/a |
+| `msedgewebview2.exe` (anak `HavenAMP.exe`) | 6 | 329,85 | 195,62 | 0,00% (10s) | n/a | n/a |
+| **Subtotal UI (`HavenAMP.exe` + WebView2)** | **7** | **361,51** | **248,68** | **0,00%** | n/a | n/a |
 | `mysqld.exe` (parent 28,77 + child 444,26 WS) | 2 | 473,03 | 685,04 | 0,00% (4s) | 473,09 | 685,17 |
 | `php-cgi.exe` (4 worker port 9001-9004) | 4 | 84,02 | 39,50 | 0,00% (4s) | 96,61 | 40,31 |
 | `nginx.exe` (master + 1 worker) | 2 | 20,16 | 4,36 | 0,00% (4s) | 20,23 | 4,36 |
@@ -135,70 +135,70 @@ Aset tidak terpakai di `frontend\src\assets\` (`logo-universal.png` 136,42 KB, `
 
 ### P1. `InspectPorts` dan `LookupProcessName` menjalankan `netstat` + `tasklist` berulang secara sekuensial
 
-- **Lokasi:** [port.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/core/port.go#L29-L83), [port.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/core/port.go#L117-L158), [process.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/core/process.go#L288-L322)
+- **Lokasi:** [port.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/core/port.go#L29-L83), [port.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/core/port.go#L117-L158), [process.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/core/process.go#L288-L322)
 - **Penyebab akar:** `InspectPorts` mengiterasi port satu per satu. Untuk setiap port yang gagal bind, `findListeningPID` menjalankan `netstat -ano -p tcp` lalu `LookupProcessName` menjalankan `tasklist /FI "PID eq <pid>" /FO CSV /NH` secara terpisah.
 - **Dampak terukur:** 1 port aktif memakan ~57,7 ms (`netstat`) + ~376,5 ms (`tasklist`) = ~434 ms. Memeriksa 6 port aktif saat layanan berjalan memakan **2.847,9 ms** (rentang 2,72 - 2,92 detik). Saat seluruh port bebas, `canBindLocalTCP` untuk 7 port hanya butuh **4,06 ms**.
 - **Status:** `VERIFIED` (pengukuran langsung 6 port aktif = 2.847,9 ms; threshold > 2.000 ms terlewati).
 
 ### P2. `MySQLDriver.Stop` dan `MySQLManager` gagal akses TCP `127.0.0.1` akibat `skip-name-resolve` + `root@localhost`
 
-- **Lokasi:** [mysql.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/drivers/mysql.go#L140-L148), [mysql.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/drivers/mysql.go#L202-L221), [mysql.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/drivers/mysql.go#L263), [my.ini](file:///c:/Users/User/Documents/1.Programming/lipl/build/bin/runtime/etc/mysql/my.ini#L15), [mysql_manager.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/db/mysql_manager.go#L276-L287)
+- **Lokasi:** [mysql.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/drivers/mysql.go#L140-L148), [mysql.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/drivers/mysql.go#L202-L221), [mysql.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/drivers/mysql.go#L263), [my.ini](file:///c:/Users/User/Documents/1.Programming/HavenAMP/build/bin/runtime/etc/mysql/my.ini#L15), [mysql_manager.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/db/mysql_manager.go#L276-L287)
 - **Penyebab akar:** `InitIfNeeded()` menginisialisasi MySQL dengan `--initialize-insecure`, yang hanya membuat user `'root'@'localhost'`. Sementara itu `my.ini` mengaktifkan `skip-name-resolve` sehingga koneksi TCP ke `127.0.0.1` tidak di-resolve ke `localhost`.
 - **Dampak terukur:** `mysql.exe --protocol=tcp -h 127.0.0.1 -P 3306 -u root` maupun `mysqladmin shutdown` langsung gagal dengan `ERROR 1130 (HY000): Host '127.0.0.1' is not allowed to connect to this MySQL server` (exit code 1). Akibatnya `MySQLDriver.Stop()` selalu gagal `mysqladmin shutdown`, menunggu penuh `mysqlGracefulWait` (**5.184,4 ms** terukur), lalu membunuh `mysqld.exe` secara paksa lewat `taskkill /F`. Ini juga memblokir seluruh operasi database di `MySQLManager` dan koneksi PHP ke `127.0.0.1`.
 - **Status:** `VERIFIED` (terbukti langsung oleh exit code 1 `ERROR 1130` dan `elapsed_ms=5184.4` pada pengujian `mysqladmin shutdown`).
 
 ### P3. Jejak RAM idle `mysqld.exe` mencapai 473 MB Working Set (685 MB Private Bytes) karena default MySQL 8.4
 
-- **Lokasi:** [mysql.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/drivers/mysql.go#L248-L273), [my.ini](file:///c:/Users/User/Documents/1.Programming/lipl/build/bin/runtime/etc/mysql/my.ini#L1-L15), [mysql-stdout.log](file:///c:/Users/User/Documents/1.Programming/lipl/build/bin/runtime/logs/mysql-stdout.log)
+- **Lokasi:** [mysql.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/drivers/mysql.go#L248-L273), [my.ini](file:///c:/Users/User/Documents/1.Programming/HavenAMP/build/bin/runtime/etc/mysql/my.ini#L1-L15), [mysql-stdout.log](file:///c:/Users/User/Documents/1.Programming/HavenAMP/build/bin/runtime/logs/mysql-stdout.log)
 - **Penyebab akar:** `my.ini` hanya mengatur `innodb_buffer_pool_size=128M`, `max_connections=100`, `max_allowed_packet=64M`, dan `skip-name-resolve`. Konfigurasi tidak mematikan `performance_schema`, `mysqlx` (terlihat aktif di port 33060 pada `mysql-error.log`), maupun binary logging (`binlog.000001..000004` terbentuk di `runtime\data\mysql\`).
 - **Dampak terukur:** `mysqld.exe` (2 proses: monitor 28,77 MB + server 444,26 MB) mengonsumsi **473,03 MB Working Set** (**685,04 MB Private Bytes**) dalam kondisi idle kosong, atau **81,9%** dari seluruh RAM runtime stack (577,20 MB WS) dan lebih dari **199 MB** ruang disk awal di `runtime\data\mysql\` (~100 MB di `#innodb_redo`).
 - **Status:** `VERIFIED` untuk angka konsumsi RAM/disk dan keberadaan `binlog.*` serta X Plugin; `INCONCLUSIVE` untuk rincian internal per komponen memori (`performance_schema` vs `temptable`) karena `SHOW VARIABLES` / `SHOW ENGINE` terblokir `ERROR 1130`.
 
 ### P4. Lock contention pada satu mutex kasar `App.mu` selama operasi I/O dan UAC lambat
 
-- **Lokasi:** [app.go](file:///c:/Users/User/Documents/1.Programming/lipl/app.go#L51), [app.go](file:///c:/Users/User/Documents/1.Programming/lipl/app.go#L340-L485), [app_actions.go](file:///c:/Users/User/Documents/1.Programming/lipl/app_actions.go#L198-L206), [app_actions.go](file:///c:/Users/User/Documents/1.Programming/lipl/app_actions.go#L366-L461), [app_actions.go](file:///c:/Users/User/Documents/1.Programming/lipl/app_actions.go#L1037-L1065), [app_settings.go](file:///c:/Users/User/Documents/1.Programming/lipl/app_settings.go#L47-L195)
+- **Lokasi:** [app.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/app.go#L51), [app.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/app.go#L340-L485), [app_actions.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/app_actions.go#L198-L206), [app_actions.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/app_actions.go#L366-L461), [app_actions.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/app_actions.go#L1037-L1065), [app_settings.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/app_settings.go#L47-L195)
 - **Penyebab akar:** Hampir seluruh metode `App` menahan `a.mu.Lock()` penuh selama subprocess dan I/O disk berjalan: `StartAllServices` (~2,12-2,57 detik), `StopAllServices` (>5,5 detik saat ini), `UpdateSettings`, `InstallBinaryZip`, `SwitchPHPVersion`, `GetSSLStatus` (memanggil `certutil` 67,2 ms di bawah lock), serta `AddProject`/`RelocateProject`/`RemoveProject`/`SyncAllVHostsAndHosts` yang menahan lock selama eksekusi `RunHostsHelperElevated` (PowerShell + dialog UAC dengan timeout 25 detik).
 - **Dampak terukur:** Simulasi menunjukkan caller yang masuk saat `App.mu` ditahan 350 ms terblokir 345 ms; dalam skenario nyata `StopAllServices` (5,5+ detik) atau dialog UAC (hingga 25 detik), `GetDashboardState`, `ShowWindow`, `QuitApp`, dan `beforeClose` (klik tombol tutup jendela) ikut membeku menunggu mutex dilepas.
 - **Status:** `VERIFIED` secara inspeksi jalur lock dan simulasi kontensi Go; belum diuji langsung lewat race/click UI pada window Wails interaktif.
 
 ### P5. `RunHealthCheck` menjalankan seluruh pemeriksaan secara sekuensial dan memindai `runtime\bin` dua kali
 
-- **Lokasi:** [health.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/setup/health.go#L56-L137), [health.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/setup/health.go#L410-L431)
+- **Lokasi:** [health.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/setup/health.go#L56-L137), [health.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/setup/health.go#L410-L431)
 - **Penyebab akar:** Semua check (`nginx -v`, `php-cgi -v`, `mysqld --version`, `nginx -t`, `certutil -verifystore`, `InspectPorts`) dieksekusi berurutan, lalu `calculateDirSizeMB` dipanggil dua kali pada `paths.BinDir` (baris 116) dan `paths.Root` (baris 117) yang menelusuri ulang seluruh isi `paths.BinDir`.
 - **Dampak terukur:** Total durasi simulasi end-to-end mencapai **3.732,1 ms** (3,73 detik), di mana 2x `WalkDir` menyumbang **59,39 ms** (`BinDir` 16,76 ms terbuang untuk scan ganda) dan `InspectPorts` menyumbang ~2.848 ms.
 - **Status:** `VERIFIED` (`SIMULATED_HEALTHCHECK_MS: 3732.1`, benchmark `WalkDir` terpisah terukur).
 
 ### P6. `share.Manager.FindBinary` memindai seluruh 37 direktori `PATH` setiap 5 detik
 
-- **Lokasi:** [tunnel.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/share/tunnel.go#L134-L173), [ProjectsView.tsx](file:///c:/Users/User/Documents/1.Programming/lipl/frontend/src/views/ProjectsView.tsx#L40-L49)
+- **Lokasi:** [tunnel.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/share/tunnel.go#L134-L173), [ProjectsView.tsx](file:///c:/Users/User/Documents/1.Programming/HavenAMP/frontend/src/views/ProjectsView.tsx#L40-L49)
 - **Penyebab akar:** `ProjectsView` memanggil `GetShareStatus()` tiap 5 detik. `Status()` selalu memanggil `FindBinary()`, yang saat `cloudflared.exe` belum ada di `runtime\bin` memanggil `exec.LookPath("cloudflared.exe")` berulang tanpa cache.
 - **Dampak terukur:** Di mesin uji (37 entri `PATH`), `exec.LookPath` memakan **31,84 ms** (54 KB, 669 allocs) saat ditemukan di `PATH` dan **79,43 ms** (158 KB, 1.590 allocs) setiap kali tidak ditemukan.
 - **Status:** `VERIFIED` (Go benchmark langsung pada `PATH` mesin uji).
 
 ### P7. `ReadLogTail` membaca dan menyalin ulang hingga 256 KB setiap 2,5 detik tanpa cek `ModTime`/`Size`
 
-- **Lokasi:** [logs.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/core/logs.go#L18-L79), [app_actions.go](file:///c:/Users/User/Documents/1.Programming/lipl/app_actions.go#L959-L975), [LogsPortsView.tsx](file:///c:/Users/User/Documents/1.Programming/lipl/frontend/src/views/LogsPortsView.tsx#L51-L60)
+- **Lokasi:** [logs.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/core/logs.go#L18-L79), [app_actions.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/app_actions.go#L959-L975), [LogsPortsView.tsx](file:///c:/Users/User/Documents/1.Programming/HavenAMP/frontend/src/views/LogsPortsView.tsx#L51-L60)
 - **Penyebab akar:** `ReadLog` dipanggil tiap 2,5 detik saat tab Log terbuka. Setiap pemanggilan selalu mencari source di slice baru `GetLogSources()`, membuka file, membaca ekor 256 KB penuh, mengganti `\r\n`, memisahkan string menjadi slice, dan mengambil 200 elemen terakhir (backing array string 256 KB ikut tertahan selama slice `lines` hidup).
 - **Dampak terukur:** Untuk log >= 256 KB, setiap tick 2,5 detik memakan **1,51 - 2,96 ms** dan mengalokasikan **1,20 MB/op** (28,8 MB/menit garbage saat file idle tidak berubah).
 - **Status:** `VERIFIED` (Go benchmark pada file 0 KB, 50 KB, 256 KB, 2 MB).
 
 ### P8. `RunHostsHelperElevated` memanggil `powershell.exe` hanya untuk membungkus `Start-Process -Verb RunAs`
 
-- **Lokasi:** [uac_runner.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/vhost/uac_runner.go#L83-L137)
+- **Lokasi:** [uac_runner.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/vhost/uac_runner.go#L83-L137)
 - **Penyebab akar:** Alih-alih memanggil Win32 `ShellExecuteExW` (`shell32.dll`, verb `"runas"`) dari Go, `runHelperElevated` meluncurkan `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden` untuk menjalankan `Start-Process -Verb RunAs`.
-- **Dampak terukur:** Cold start `powershell.exe` saja sudah menambah overhead **289,8 ms** (median, rata-rata 262,3 ms) di luar waktu dialog UAC dan eksekusi `lipl-hosts.exe`.
+- **Dampak terukur:** Cold start `powershell.exe` saja sudah menambah overhead **289,8 ms** (median, rata-rata 262,3 ms) di luar waktu dialog UAC dan eksekusi `havenamp-hosts.exe`.
 - **Status:** `VERIFIED` (pengukuran subprocess `powershell.exe` langsung).
 
 ### P9. Polling UI tetap berjalan saat jendela tersembunyi di System Tray dan tanpa in-flight guard
 
-- **Lokasi:** [App.tsx](file:///c:/Users/User/Documents/1.Programming/lipl/frontend/src/App.tsx#L40-L55), [ProjectsView.tsx](file:///c:/Users/User/Documents/1.Programming/lipl/frontend/src/views/ProjectsView.tsx#L40-L49), [LogsPortsView.tsx](file:///c:/Users/User/Documents/1.Programming/lipl/frontend/src/views/LogsPortsView.tsx#L51-L60), [app.go](file:///c:/Users/User/Documents/1.Programming/lipl/app.go#L109-L111)
-- **Penyebab akar:** `setInterval` 4s (`GetDashboardState`), 5s (`GetShareStatus`), dan 2,5s (`ReadLog`) tidak memeriksa `document.hidden` atau event visibility dari backend saat `WindowHide` dipanggil, serta tidak mencegah request bertumpuk jika backend sedang lambat. Di `App.tsx:43`, `setDashboard(state)` selalu mengganti referensi state tiap 4 detik tanpa perbandingan nilai sehingga `App`, `Sidebar` ([Sidebar.tsx](file:///c:/Users/User/Documents/1.Programming/lipl/frontend/src/components/Sidebar.tsx#L20)), dan view aktif selalu re-render. Di `LogsPortsView.tsx:130`, `lines.join("\n")` dihitung ulang pada setiap render.
+- **Lokasi:** [App.tsx](file:///c:/Users/User/Documents/1.Programming/HavenAMP/frontend/src/App.tsx#L40-L55), [ProjectsView.tsx](file:///c:/Users/User/Documents/1.Programming/HavenAMP/frontend/src/views/ProjectsView.tsx#L40-L49), [LogsPortsView.tsx](file:///c:/Users/User/Documents/1.Programming/HavenAMP/frontend/src/views/LogsPortsView.tsx#L51-L60), [app.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/app.go#L109-L111)
+- **Penyebab akar:** `setInterval` 4s (`GetDashboardState`), 5s (`GetShareStatus`), dan 2,5s (`ReadLog`) tidak memeriksa `document.hidden` atau event visibility dari backend saat `WindowHide` dipanggil, serta tidak mencegah request bertumpuk jika backend sedang lambat. Di `App.tsx:43`, `setDashboard(state)` selalu mengganti referensi state tiap 4 detik tanpa perbandingan nilai sehingga `App`, `Sidebar` ([Sidebar.tsx](file:///c:/Users/User/Documents/1.Programming/HavenAMP/frontend/src/components/Sidebar.tsx#L20)), dan view aktif selalu re-render. Di `LogsPortsView.tsx:130`, `lines.join("\n")` dihitung ulang pada setiap render.
 - **Dampak terukur:** Saat UI idle di latar depan, CPU delta terukur masih **0,00%** di jendela 10 detik karena `GetDashboardState` hanya membaca status memori Go (`pm.Status`). Namun ketika pengguna berada di `ProjectsView` (`LookPath` 31,8-79,4 ms tiap 5s) atau `LogsPortsView` (`ReadLogTail` 1,2 MB alloc tiap 2,5s) lalu menutup jendela ke System Tray, pekerjaan background tetap berlanjut sia-sia. Efek persis `WindowHide` terhadap `document.hidden` WebView2 belum diukur interaktif.
 - **Status:** `VERIFIED` untuk ketiadaan guard di kode React dan beban backend per tick; `INCONCLUSIVE` untuk besarnya penghematan CPU saat `WindowHide` di WebView2 karena audit non-interaktif.
 
 ### P10. Ketidakcocokan konfigurasi PHP & Nginx untuk aplikasi modern (Adminer / Laravel) dan cold start worker pertama
 
-- **Lokasi:** [php.ini](file:///c:/Users/User/Documents/1.Programming/lipl/build/bin/runtime/bin/php/php-8.5/php.ini#L691), [php.ini](file:///c:/Users/User/Documents/1.Programming/lipl/build/bin/runtime/bin/php/php-8.5/php.ini#L758), [php.ini](file:///c:/Users/User/Documents/1.Programming/lipl/build/bin/runtime/bin/php/php-8.5/php.ini#L849), [php.ini](file:///c:/Users/User/Documents/1.Programming/lipl/build/bin/runtime/bin/php/php-8.5/php.ini#L1885-L1886), [nginx.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/drivers/nginx.go#L350-L353), [php.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/drivers/php.go#L148-L157), [php.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/drivers/php.go#L257-L260), [phpini.go](file:///c:/Users/User/Documents/1.Programming/lipl/internal/sys/phpini.go#L229-L248)
+- **Lokasi:** [php.ini](file:///c:/Users/User/Documents/1.Programming/HavenAMP/build/bin/runtime/bin/php/php-8.5/php.ini#L691), [php.ini](file:///c:/Users/User/Documents/1.Programming/HavenAMP/build/bin/runtime/bin/php/php-8.5/php.ini#L758), [php.ini](file:///c:/Users/User/Documents/1.Programming/HavenAMP/build/bin/runtime/bin/php/php-8.5/php.ini#L849), [php.ini](file:///c:/Users/User/Documents/1.Programming/HavenAMP/build/bin/runtime/bin/php/php-8.5/php.ini#L1885-L1886), [nginx.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/drivers/nginx.go#L350-L353), [php.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/drivers/php.go#L148-L157), [php.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/drivers/php.go#L257-L260), [phpini.go](file:///c:/Users/User/Documents/1.Programming/HavenAMP/internal/sys/phpini.go#L229-L248)
 - **Penyebab akar dan dampak terukur:**
   1. `php.ini` bawaan di `build/bin/runtime/bin/php/php-8.5/php.ini` masih memiliki `upload_max_filesize = 2M` dan `post_max_size = 8M`, padahal Nginx mengizinkan `client_max_body_size 128M` (dan Adminer `512M`), sehingga impor SQL > 2 MB lewat Adminer langsung gagal tanpa di-tuning. Selain itu pada folder runtime saat ini, `extension_dir = "ext"` (baris 758) masih dikomentari karena First-Run Setup belum dijalankan.
   2. `opcache.revalidate_freq=2` aktif; untuk hot-reload pengembangan lokal PHP, perubahan file bisa tertahan hingga 2 detik sebelum terbaca.
@@ -236,7 +236,7 @@ Diurutkan dari dampak terbesar dengan usaha perubahan terkecil sesuai prinsip so
 4. **Supervisor `PHPDriver` 1 detik saat worker sehat (`internal/drivers/php.go:246-249`):** Saat ke-4 worker berjalan normal, `healDeadWorkers` hanya melakukan 4x `RLock` map di memori Go (biaya sub-mikrodetik, 0 syscall). Hanya jalur gagal (`InspectPort` saat port bentrok) yang perlu dibatasi backoff.
 5. **Streaming `ImportSQL` dan `ExportSQL` (`internal/db/mysql_manager.go:153-266`):** Sudah mengalirkan I/O langsung lewat file descriptor (`cmd.Stdin = sqlFile` dan `cmd.Stdout = outFile`) sehingga hemat RAM meski memproses file `.sql` ratusan MB.
 6. **Wrapper `wailsBridge.ts` (`frontend/src/lib/wailsBridge.ts`):** Overhead fungsi pembungkus JS satu baris berada di orde nanodetik, jauh di bawah biaya serialisasi JSON Wails IPC dan eksekusi Go.
-7. **Menghapus aset template tak terpakai (`frontend/src/assets/logo-universal.png`, `nunito-v16-latin-regular.woff2`) atas nama performa:** Vite tidak mengimpor file tersebut sehingga tidak masuk ke `frontend/dist/` maupun `lipl.exe`. Penghapusan hanya bersifat bersih-bersih repo, bukan optimasi performa.
+7. **Menghapus aset template tak terpakai (`frontend/src/assets/logo-universal.png`, `nunito-v16-latin-regular.woff2`) atas nama performa:** Vite tidak mengimpor file tersebut sehingga tidak masuk ke `frontend/dist/` maupun `HavenAMP.exe`. Penghapusan hanya bersifat bersih-bersih repo, bukan optimasi performa.
 
 ---
 
@@ -257,15 +257,15 @@ Verifikasi dijalankan setelah penerapan seluruh optimasi Gelombang 1 dan regener
 | `RunHealthCheck` penuh (`SkipBinaryExec: false, SkipRegistry: false`) | `3.732,1 ms` | Median `138,7 ms` (3 run: `155,7`, `138,3`, `138,7 ms`) | `-3.593,4 ms` (`-96,3%`) | `< 600 ms` | `VERIFIED` |
 | `share.Manager.FindBinary` (cache hit) | `31,84 - 79,43 ms` (`54.344 - 158.024 B`, `669 - 1.590 allocs`) | `92,52 us` (`336 B/op`, `2 allocs/op`) | `-99,7%` waktu & alokasi | Orde mikrodetik | `VERIFIED` |
 | `ReadLogTail` file diam `256 KB` / `2 MB` | `1.510,4 us` / `2.963,7 us` (`1,20 MB/op`, `28 allocs/op`) | `207,65 us` / `218,53 us` (`3.760 B` / `3.744 B`, `3 allocs/op`) | `-86,3%` / `-92,6%` waktu; `-99,7%` alokasi | Orde mikrodetik & alokasi minimal | `VERIFIED` |
-| Tuning `php.ini` (`php.exe -r ini_get`) | `upload_max_filesize=2M`, `post_max_size=8M`, `opcache.revalidate_freq=2`, `;extension_dir="ext"` | `ext\|64M\|64M\|0`; blok `; >>> LIPL_OPCACHE_TUNING` utuh | Selaras dengan batas Nginx/Adminer & hot-reload | Nilai dev aktif tanpa rusak blok OPcache | `VERIFIED` |
-| Tuning `nginx.conf` (`nginx -t` + HTTP `127.0.0.1:80/`) | Tanpa `gzip` & tanpa buffer `access_log` | `nginx -t` OK (`gzip on`, `combined buffer=32k flush=2s`), HTTP `200` (`"lipl Nginx aktif"`) | Kompresi & buffer log aktif | Validasi & HTTP 200 | `VERIFIED` |
-| Kontrol polling UI saat di System Tray (`lipl:window-visibility` + `document.hidden` + guard + `useMemo`) | Polling berjalan terus di tray tanpa in-flight guard | Implementasi lengkap di `app.go`, `App.tsx`, `ProjectsView.tsx`, `LogsPortsView.tsx`; lulus `tsc && vite build` | — | 0 polling saat tersembunyi | `INCONCLUSIVE` (belum diuji interaktif di WebView2 GUI) |
+| Tuning `php.ini` (`php.exe -r ini_get`) | `upload_max_filesize=2M`, `post_max_size=8M`, `opcache.revalidate_freq=2`, `;extension_dir="ext"` | `ext\|64M\|64M\|0`; blok `; >>> HAVENAMP_OPCACHE_TUNING` utuh | Selaras dengan batas Nginx/Adminer & hot-reload | Nilai dev aktif tanpa rusak blok OPcache | `VERIFIED` |
+| Tuning `nginx.conf` (`nginx -t` + HTTP `127.0.0.1:80/`) | Tanpa `gzip` & tanpa buffer `access_log` | `nginx -t` OK (`gzip on`, `combined buffer=32k flush=2s`), HTTP `200` (`"HavenAMP Nginx aktif"`) | Kompresi & buffer log aktif | Validasi & HTTP 200 | `VERIFIED` |
+| Kontrol polling UI saat di System Tray (`havenamp:window-visibility` + `document.hidden` + guard + `useMemo`) | Polling berjalan terus di tray tanpa in-flight guard | Implementasi lengkap di `app.go`, `App.tsx`, `ProjectsView.tsx`, `LogsPortsView.tsx`; lulus `tsc && vite build` | — | 0 polling saat tersembunyi | `INCONCLUSIVE` (belum diuji interaktif di WebView2 GUI) |
 
 ### Catatan verifikasi
 
 - **Analisis `MySQLDriver.Stop()` (`NOT VERIFIED` terhadap `< 1.000 ms`):** Penghapusan `skip-name-resolve` dan penambahan `--ssl-mode=DISABLED` menghilangkan sepenuhnya `ERROR 1130` maupun fallback timeout 5 detik (`taskkill`), memangkas durasi berhenti dari `5.184,4 ms` menjadi median `1.118,2 ms`. Namun `build\bin\runtime\logs\mysql-stdout.log` menunjukkan proses internal `mysqld.exe` (MySQL 8.4.13) membutuhkan `914 - 1.070 ms` sejak `Received SHUTDOWN` hingga `Shutdown complete` sebelum proses keluar, ditambah `~160 ms` startup `mysqladmin.exe`, sehingga batas `< 1.000 ms` tidak tercapai oleh engine MySQL 8.4 pada mesin uji tanpa force-kill.
-- **Hasil `go test ./...`:** 10 dari 11 paket uji Go lulus penuh (`lipl`, `internal/config`, `internal/core`, `internal/db`, `internal/drivers`, `internal/installer`, `internal/setup`, `internal/share`, `internal/ssl`, `internal/vhost`), ditambah 4 test baru di `internal/sys` (`TestEnsurePHPDevDefaultsTunesDefaultsAndPreservesCustomAndOpcacheBlock`, dll.). `TestTrayLifecycleStartUpdateAndClose` di `internal/sys` tetap gagal dengan `Shell_NotifyIconW(NIM_ADD) gagal: Unspecified error` semata karena sesi terminal non-interaktif tidak memiliki desktop shell tray.
-- **Build produksi & kebersihan lingkungan:** `.\build.ps1 -SkipTests` selesai dengan exit code 0 menghasilkan `build\bin\lipl.exe` dan `build\bin\lipl-hosts.exe` terbaru dengan `build\bin\runtime\` tetap utuh; seluruh file uji sementara telah dihapus dan tidak ada proses `mysqld`, `nginx`, `php-cgi`, maupun `lipl` yang tertinggal berjalan.
+- **Hasil `go test ./...`:** 10 dari 11 paket uji Go lulus penuh (`havenamp`, `internal/config`, `internal/core`, `internal/db`, `internal/drivers`, `internal/installer`, `internal/setup`, `internal/share`, `internal/ssl`, `internal/vhost`), ditambah 4 test baru di `internal/sys` (`TestEnsurePHPDevDefaultsTunesDefaultsAndPreservesCustomAndOpcacheBlock`, dll.). `TestTrayLifecycleStartUpdateAndClose` di `internal/sys` tetap gagal dengan `Shell_NotifyIconW(NIM_ADD) gagal: Unspecified error` semata karena sesi terminal non-interaktif tidak memiliki desktop shell tray.
+- **Build produksi & kebersihan lingkungan:** `.\build.ps1 -SkipTests` selesai dengan exit code 0 menghasilkan `build\bin\HavenAMP.exe` dan `build\bin\havenamp-hosts.exe` terbaru dengan `build\bin\runtime\` tetap utuh; seluruh file uji sementara telah dihapus dan tidak ada proses `mysqld`, `nginx`, `php-cgi`, maupun `HavenAMP` yang tertinggal berjalan.
 
 ---
 
@@ -281,12 +281,12 @@ Verifikasi dijalankan setelah penerapan seluruh refactor struktural Gelombang 2:
 | UAC native Win32 (`internal/vhost/uac_runner.go`) | Wrapper `powershell.exe` (`289,8 ms` median cold start) | `0` pemanggilan `powershell.exe`; memanggil `ShellExecuteExW` (`SEE_MASK_NOCLOSEPROCESS \| SEE_MASK_NOASYNC`, verb `"runas"`) + unit test quoting `CommandLineToArgv`, error `1223 -> ErrUACCancelled`, handle wait & cancel lulus | `-289,8 ms` overhead PowerShell | 0 `powershell.exe` + unit test lulus (implementasi) / prompt interaktif | `VERIFIED` (implementasi & unit test) / `INCONCLUSIVE` (dialog UAC interaktif pada sesi non-interaktif) |
 | Cold start `StartAllServices` paralel (`build\bin\runtime\`, 3 siklus penuh) | `2.121,6 - 2.569,3 ms` (sekuensial) | Median `1.052,3 ms` (3 run: `1.052,3`, `892,1`, `1.122,7 ms`; HTTP `:80` `200`, TCP `:3306` OK, 4 worker PHP aktif) | `-1.069,3 ms` s.d. `-1.517,0 ms` (`-50,4%` s.d. `-59,0%`) | `< 1.750 ms` | `VERIFIED` |
 | `StopAllServices` paralel (`build\bin\runtime\`, 3 siklus penuh, HTTP non-keepalive) | Sekuensial (`MySQL` `1.118,2 ms` + `Nginx` `368,8 ms` + `PHP` `80,2 ms`; total `~1,57s` pasca-G1 / `5,5s+` awal) | Median `1.177,3 ms` (3 run: `1.177,3`, `1.045,1`, `1.187,9 ms`; breakdown paralel: `nginx=504,7 ms`, `php=760,6 ms`, `mysql=964,9 ms`) | Mendekati waktu shutdown MySQL tunggal | `~1,1 - 1,3 detik` (waktu shutdown MySQL) | `VERIFIED` |
-| Batch `EnableAvailableExtensions` (`internal/sys/phpini.go`) | 1x baca/tulis per ekstensi di dalam loop | 1x baca + 1x `writeTextAtomic`; 0 tulis saat idempoten (`ModTime` tidak berubah) + blok `; >>> LIPL_OPCACHE_TUNING` utuh | 1x I/O per batch | 1x baca/tulis & blok kustom utuh | `VERIFIED` |
+| Batch `EnableAvailableExtensions` (`internal/sys/phpini.go`) | 1x baca/tulis per ekstensi di dalam loop | 1x baca + 1x `writeTextAtomic`; 0 tulis saat idempoten (`ModTime` tidak berubah) + blok `; >>> HAVENAMP_OPCACHE_TUNING` utuh | 1x I/O per batch | 1x baca/tulis & blok kustom utuh | `VERIFIED` |
 | Pool `PHPDriver.Start` (`StartBatch`) & cache trust `ssl.Manager` | 4x `pm.Start` + 4x tulis `pids.json`; `certutil` setiap `Status()` | `StartBatch` paralel + 1x `PIDStore.SetBatch`; cache `trustCacheTTL` 30s (`InvalidateTrustCache` saat `EnsureRootCA` / `TrustLocalRootCA`) | 1x tulis `pids.json`; 1x cek trust per 30s | Bebas race & cache invalidasi akurat | `VERIFIED` |
 
 ### Catatan verifikasi
 
-- **Hasil `go test ./...`:** 10 dari 11 paket uji Go lulus penuh (`lipl`, `internal/config`, `internal/core`, `internal/db`, `internal/drivers`, `internal/installer`, `internal/setup`, `internal/share`, `internal/ssl`, `internal/vhost`), termasuk seluruh unit test baru Gelombang 2 (`TestAppUIReadsNonBlockingWhileOpMuHeld`, `TestFormatWin32CommandLineQuoting`, `TestMapWin32UACErrorMapsErrorCancelled`, `TestWaitProcessHandleExitCodeAndCancel`, `TestRunHelperElevatedRespectsCancelledContext`, `TestEnableAvailableExtensionsBatchWritePreservesCustomBlocks`, `TestProcessManagerStartBatchAndPIDStore`, `TestManagerStatusTrustCacheAndInvalidation`). `TestTrayLifecycleStartUpdateAndClose` di `internal/sys` tetap gagal `Shell_NotifyIconW(NIM_ADD) gagal: Unspecified error` semata karena sesi terminal non-interaktif tidak memiliki desktop shell tray.
+- **Hasil `go test ./...`:** 10 dari 11 paket uji Go lulus penuh (`havenamp`, `internal/config`, `internal/core`, `internal/db`, `internal/drivers`, `internal/installer`, `internal/setup`, `internal/share`, `internal/ssl`, `internal/vhost`), termasuk seluruh unit test baru Gelombang 2 (`TestAppUIReadsNonBlockingWhileOpMuHeld`, `TestFormatWin32CommandLineQuoting`, `TestMapWin32UACErrorMapsErrorCancelled`, `TestWaitProcessHandleExitCodeAndCancel`, `TestRunHelperElevatedRespectsCancelledContext`, `TestEnableAvailableExtensionsBatchWritePreservesCustomBlocks`, `TestProcessManagerStartBatchAndPIDStore`, `TestManagerStatusTrustCacheAndInvalidation`). `TestTrayLifecycleStartUpdateAndClose` di `internal/sys` tetap gagal `Shell_NotifyIconW(NIM_ADD) gagal: Unspecified error` semata karena sesi terminal non-interaktif tidak memiliki desktop shell tray.
 - **Hasil `go test -race`:** Menggunakan `gcc` (`CGO_ENABLED=1`), seluruh 10 paket non-tray dan `internal/sys` dengan `-skip TestTrayLifecycleStartUpdateAndClose` lulus penuh (`RACE_EXITS=0,0`) tanpa temuan data race.
 - **Catatan koneksi HTTP keep-alive saat stop Nginx:** Pada pengujian awal dengan `http.Client` default (keep-alive aktif ke `127.0.0.1:80`), `StopAllServices` menunggu `nginxGracefulDelay` (`2s`) karena koneksi HTTP masih terbuka (median `2.497,3 ms`); saat diuji dengan koneksi non-keepalive (`DisableKeepAlives: true`), median `StopAllServices` terukur `1.177,3 ms`.
-- **Build produksi & kebersihan lingkungan:** `.\build.ps1 -SkipTests` selesai dengan exit code 0 menghasilkan `build\bin\lipl.exe` (`12,45 MB`) dan `build\bin\lipl-hosts.exe` (`3,24 MB`), `build\bin\runtime\` tetap utuh, `go.mod` serta `frontend/package.json` tidak berubah, skrip uji sementara telah dihapus, dan tidak ada proses `lipl`, `lipl-hosts`, `mysqld`, `nginx`, atau `php-cgi` yang masih berjalan.
+- **Build produksi & kebersihan lingkungan:** `.\build.ps1 -SkipTests` selesai dengan exit code 0 menghasilkan `build\bin\HavenAMP.exe` (`12,45 MB`) dan `build\bin\havenamp-hosts.exe` (`3,24 MB`), `build\bin\runtime\` tetap utuh, `go.mod` serta `frontend/package.json` tidak berubah, skrip uji sementara telah dihapus, dan tidak ada proses `HavenAMP`, `havenamp-hosts`, `mysqld`, `nginx`, atau `php-cgi` yang masih berjalan.

@@ -400,16 +400,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
       </section>
 
       <div className="split-65-35">
-        <PortConflictBanner
-        conflicts={conflicts}
-        onResolved={async () => {
-          setConflicts([]);
-          await Promise.all([onRefresh(), loadConflicts()]);
-        }}
-        onNotify={onNotify}
-      />
-
-      <section className="panel">
+        <section className="panel">
           <div className="panel-header">
             <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
               <h3 className="panel-title">Active Projects</h3>
@@ -497,16 +488,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
           )}
         </section>
 
-        <PortConflictBanner
-        conflicts={conflicts}
-        onResolved={async () => {
-          setConflicts([]);
-          await Promise.all([onRefresh(), loadConflicts()]);
-        }}
-        onNotify={onNotify}
-      />
-
-      <section className="panel">
+        <section className="panel">
           <div className="panel-header">
             <h3 className="panel-title">System Health</h3>
             <button
