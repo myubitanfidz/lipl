@@ -2,6 +2,9 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,8 +24,12 @@ const (
 	DefaultReleaseAPIURL = "https://api.github.com/repos/myubitanfidz/HavenAMP/releases/latest"
 	// DefaultMaxManifestBytes limits the maximum size of the release API JSON response.
 	DefaultMaxManifestBytes int64 = 2 * 1024 * 1024
+	// DefaultMaxChecksumsBytes limits the maximum size of checksums.sha256 manifest downloads.
+	DefaultMaxChecksumsBytes int64 = 64 * 1024
 	// DefaultMaxDownloadBytes limits the maximum size of a downloaded release archive.
 	DefaultMaxDownloadBytes int64 = 512 * 1024 * 1024
+	// ChecksumsAssetName is the expected filename for the release SHA256 manifest asset.
+	ChecksumsAssetName = "checksums.sha256"
 
 	defaultAPITimeout      = 15 * time.Second
 	defaultDownloadTimeout = 15 * time.Minute
@@ -70,6 +77,7 @@ type UpdateCheckResult struct {
 	ReleaseNotes    string         `json:"releaseNotes"`
 	PublishedAt     string         `json:"publishedAt"`
 	UpdateAvailable bool           `json:"updateAvailable"`
+	ChecksumsURL    string         `json:"checksumsUrl,omitempty"`
 	Assets          []ReleaseAsset `json:"assets"`
 }
 
@@ -224,9 +232,17 @@ func (c *Client) CheckLatest(ctx context.Context) (UpdateCheckResult, error) {
 		return UpdateCheckResult{}, fmt.Errorf("parse release JSON: %w", err)
 	}
 
+	var checksumsURL string
 	assets := make([]ReleaseAsset, 0, len(rel.Assets))
 	for _, a := range rel.Assets {
-		if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(a.Name)), ".zip") {
+		trimmedName := strings.TrimSpace(a.Name)
+		if strings.EqualFold(trimmedName, ChecksumsAssetName) {
+			if err := ValidateDownloadURL(a.BrowserDownloadURL, c.AllowedHosts, c.AllowHTTP); err == nil {
+				checksumsURL = a.BrowserDownloadURL
+			}
+			continue
+		}
+		if !strings.HasSuffix(strings.ToLower(trimmedName), ".zip") {
 			continue
 		}
 		if err := ValidateDownloadURL(a.BrowserDownloadURL, c.AllowedHosts, c.AllowHTTP); err != nil {
@@ -257,12 +273,130 @@ func (c *Client) CheckLatest(ctx context.Context) (UpdateCheckResult, error) {
 		ReleaseNotes:    rel.Body,
 		PublishedAt:     rel.PublishedAt,
 		UpdateAvailable: IsNewerVersion(c.CurrentVersion, rel.TagName),
+		ChecksumsURL:    checksumsURL,
 		Assets:          assets,
 	}, nil
 }
 
-// DownloadAsset downloads a release asset to destPath atomically via a .part temporary file.
-func (c *Client) DownloadAsset(ctx context.Context, downloadURL, destPath string, onProgress func(ProgressEvent)) error {
+// ParseChecksumsManifest parses a sha256sum manifest supporting "<hash>  <filename>"
+// and "<hash> *<filename>" lines with LF or CRLF endings.
+func ParseChecksumsManifest(raw []byte) (map[string]string, error) {
+	lines := strings.Split(string(raw), "\n")
+	out := make(map[string]string)
+
+	for idx, rawLine := range lines {
+		line := strings.TrimSuffix(rawLine, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+
+		if len(line) < 67 {
+			return nil, fmt.Errorf("malformed checksums line %d: entry too short", idx+1)
+		}
+
+		hashPart := line[:64]
+		if _, err := decodeSHA256Hex(hashPart); err != nil {
+			return nil, fmt.Errorf("malformed checksums line %d: %w", idx+1, err)
+		}
+
+		sep := line[64:66]
+		if sep != "  " && sep != " *" {
+			return nil, fmt.Errorf("malformed checksums line %d: invalid separator", idx+1)
+		}
+
+		filename := strings.TrimSpace(line[66:])
+		if filename == "" {
+			return nil, fmt.Errorf("malformed checksums line %d: empty filename", idx+1)
+		}
+
+		normalizedHash := strings.ToLower(hashPart)
+		if existing, exists := out[filename]; exists && existing != normalizedHash {
+			return nil, fmt.Errorf("conflicting checksum entries for %q", filename)
+		}
+		out[filename] = normalizedHash
+	}
+
+	if len(out) == 0 {
+		return nil, errors.New("checksums manifest is empty")
+	}
+	return out, nil
+}
+
+// FetchChecksums downloads and parses a release checksums.sha256 manifest with strict host,
+// redirect, and size limits (max 64 KiB).
+func (c *Client) FetchChecksums(ctx context.Context, checksumsURL string) (map[string]string, error) {
+	if c == nil {
+		return nil, errors.New("updater client is nil")
+	}
+	if strings.TrimSpace(checksumsURL) == "" {
+		return nil, errors.New("release does not provide checksums.sha256")
+	}
+	if err := ValidateDownloadURL(checksumsURL, c.AllowedHosts, c.AllowHTTP); err != nil {
+		return nil, err
+	}
+
+	dlClient := c.buildDownloadClient()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, checksumsURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create checksums request: %w", err)
+	}
+	req.Header.Set("User-Agent", "HavenAMP-updater/"+c.CurrentVersion)
+
+	resp, err := dlClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("download checksums manifest: %w", err)
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("checksums download returned status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, DefaultMaxChecksumsBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read checksums manifest: %w", err)
+	}
+	if int64(len(body)) > DefaultMaxChecksumsBytes {
+		return nil, fmt.Errorf("checksums manifest exceeds %d bytes", DefaultMaxChecksumsBytes)
+	}
+
+	return ParseChecksumsManifest(body)
+}
+
+// LookupChecksum resolves the expected SHA256 hex digest for assetName from a parsed manifest.
+func LookupChecksum(checksums map[string]string, assetName string) (string, error) {
+	target := strings.TrimSpace(assetName)
+	if len(checksums) == 0 || target == "" {
+		return "", fmt.Errorf("asset %q not found in checksums.sha256", target)
+	}
+	if hash, ok := checksums[target]; ok {
+		return hash, nil
+	}
+	for name, hash := range checksums {
+		if strings.EqualFold(name, target) {
+			return hash, nil
+		}
+	}
+	return "", fmt.Errorf("asset %q not found in checksums.sha256", target)
+}
+
+func decodeSHA256Hex(raw string) ([]byte, error) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) != sha256.Size*2 {
+		return nil, fmt.Errorf("invalid sha256 hash length %d (want %d)", len(trimmed), sha256.Size*2)
+	}
+	decoded, err := hex.DecodeString(trimmed)
+	if err != nil || len(decoded) != sha256.Size {
+		return nil, errors.New("invalid sha256 hex encoding")
+	}
+	return decoded, nil
+}
+
+// DownloadAsset downloads a release asset to destPath atomically via a .part temporary file
+// and verifies its SHA256 digest in constant time before finalizing.
+func (c *Client) DownloadAsset(ctx context.Context, downloadURL, destPath, expectedSHA256 string, onProgress func(ProgressEvent)) error {
 	if c == nil {
 		return errors.New("updater client is nil")
 	}
@@ -271,6 +405,10 @@ func (c *Client) DownloadAsset(ctx context.Context, downloadURL, destPath string
 	}
 	if strings.TrimSpace(destPath) == "" {
 		return errors.New("destination path is empty")
+	}
+	expectedBytes, err := decodeSHA256Hex(expectedSHA256)
+	if err != nil {
+		return fmt.Errorf("missing or invalid expected sha256 checksum: %w", err)
 	}
 
 	maxBytes := c.MaxDownloadBytes
@@ -331,6 +469,8 @@ func (c *Client) DownloadAsset(ctx context.Context, downloadURL, destPath string
 	}
 
 	limited := io.LimitReader(resp.Body, maxBytes+1)
+	hasher := sha256.New()
+	writer := io.MultiWriter(out, hasher)
 	buf := make([]byte, 32*1024)
 	var downloaded int64
 	lastEmit := time.Now()
@@ -342,7 +482,7 @@ func (c *Client) DownloadAsset(ctx context.Context, downloadURL, destPath string
 			if downloaded > maxBytes {
 				return fmt.Errorf("downloaded bytes exceed maximum limit %d", maxBytes)
 			}
-			if _, writeErr := out.Write(buf[:n]); writeErr != nil {
+			if _, writeErr := writer.Write(buf[:n]); writeErr != nil {
 				return fmt.Errorf("write partial download: %w", writeErr)
 			}
 			if onProgress != nil && time.Since(lastEmit) >= progressEmitInterval {
@@ -366,6 +506,15 @@ func (c *Client) DownloadAsset(ctx context.Context, downloadURL, destPath string
 
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("flush partial download: %w", err)
+	}
+
+	actualBytes := hasher.Sum(nil)
+	if subtle.ConstantTimeCompare(actualBytes, expectedBytes) != 1 {
+		return fmt.Errorf(
+			"sha256 checksum mismatch: expected %s, got %s",
+			strings.ToLower(strings.TrimSpace(expectedSHA256)),
+			hex.EncodeToString(actualBytes),
+		)
 	}
 
 	if err := os.Rename(partPath, destPath); err != nil {

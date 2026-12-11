@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -141,7 +143,8 @@ func TestValidateDownloadURL(t *testing.T) {
 	client.AllowedHosts = []string{"127.0.0.1"}
 
 	dest := filepath.Join(t.TempDir(), "out.zip")
-	err := client.DownloadAsset(context.Background(), srv.URL+"/asset.zip", dest, nil)
+	dummyHash := strings.Repeat("a", 64)
+	err := client.DownloadAsset(context.Background(), srv.URL+"/asset.zip", dest, dummyHash, nil)
 	if err == nil || !strings.Contains(err.Error(), "redirect blocked") {
 		t.Fatalf("expected redirect blocked error, got: %v", err)
 	}
@@ -209,6 +212,9 @@ func TestCheckLatest_HTTPTest(t *testing.T) {
 	}
 	if len(res.Assets) != 2 {
 		t.Fatalf("len(Assets) = %d, want 2 (.zip on allowed host only)", len(res.Assets))
+	}
+	if res.ChecksumsURL != srv.URL+"/checksums.sha256" {
+		t.Fatalf("ChecksumsURL = %q, want %q", res.ChecksumsURL, srv.URL+"/checksums.sha256")
 	}
 	if res.Assets[0].Kind != PackageKindCore || res.Assets[1].Component != ComponentNginx {
 		t.Fatalf("unexpected classified assets: %+v", res.Assets)
@@ -490,4 +496,182 @@ func TestWriteUpdateHelper_NoCommandInjection(t *testing.T) {
 	if parsed.AppDir != appDir || parsed.ExePath != exePath || parsed.CoreStageDir != coreStageDir || parsed.TargetPID != 12345 {
 		t.Fatalf("unexpected manifest fields: %+v", parsed)
 	}
+}
+
+func TestParseChecksumsManifest(t *testing.T) {
+	hashCore := strings.Repeat("a", 64)
+	hashFull := strings.Repeat("B", 64)
+
+	manifest := "\r\n" +
+		hashCore + "  HavenAMP-v1.3.0-core-windows-amd64.zip\r\n" +
+		"\n" +
+		hashFull + " *HavenAMP-v1.3.0-full-windows-amd64.zip\n"
+
+	parsed, err := ParseChecksumsManifest([]byte(manifest))
+	if err != nil {
+		t.Fatalf("ParseChecksumsManifest valid error: %v", err)
+	}
+	if parsed["HavenAMP-v1.3.0-core-windows-amd64.zip"] != hashCore {
+		t.Fatalf("core hash = %q, want %q", parsed["HavenAMP-v1.3.0-core-windows-amd64.zip"], hashCore)
+	}
+	if parsed["HavenAMP-v1.3.0-full-windows-amd64.zip"] != strings.ToLower(hashFull) {
+		t.Fatalf("full hash = %q, want lowercase %q", parsed["HavenAMP-v1.3.0-full-windows-amd64.zip"], strings.ToLower(hashFull))
+	}
+
+	invalidCases := []struct {
+		name string
+		raw  string
+	}{
+		{"empty", "  \r\n\n"},
+		{"short hash", "abcd1234  HavenAMP-v1.3.0-core-windows-amd64.zip\n"},
+		{"long hash", strings.Repeat("a", 65) + "  HavenAMP-v1.3.0-core-windows-amd64.zip\n"},
+		{"non-hex hash", strings.Repeat("z", 64) + "  HavenAMP-v1.3.0-core-windows-amd64.zip\n"},
+		{"single space separator", hashCore + " HavenAMP-v1.3.0-core-windows-amd64.zip\n"},
+		{"missing filename", hashCore + "  \n"},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseChecksumsManifest([]byte(tc.raw)); err == nil {
+				t.Fatalf("expected error for malformed manifest (%s)", tc.name)
+			}
+		})
+	}
+}
+
+func TestDownloadAsset_SHA256Verification(t *testing.T) {
+	payload := []byte("havenamp-release-zip-payload")
+	sum := sha256.Sum256(payload)
+	validHash := hex.EncodeToString(sum[:])
+	wrongHash := strings.Repeat("0", 64)
+
+	manifestBody := validHash + "  HavenAMP-v1.4.0-core-windows-amd64.zip\n"
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/release-with-checksums":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v1.4.0",
+				"assets": []map[string]any{
+					{
+						"name":                 "HavenAMP-v1.4.0-core-windows-amd64.zip",
+						"browser_download_url": srv.URL + "/HavenAMP-v1.4.0-core-windows-amd64.zip",
+						"size":                 len(payload),
+					},
+					{
+						"name":                 "CHECKSUMS.SHA256",
+						"browser_download_url": srv.URL + "/checksums.sha256",
+						"size":                 len(manifestBody),
+					},
+				},
+			})
+		case "/release-without-checksums":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v1.4.0",
+				"assets": []map[string]any{
+					{
+						"name":                 "HavenAMP-v1.4.0-core-windows-amd64.zip",
+						"browser_download_url": srv.URL + "/HavenAMP-v1.4.0-core-windows-amd64.zip",
+						"size":                 len(payload),
+					},
+				},
+			})
+		case "/checksums.sha256":
+			_, _ = w.Write([]byte(manifestBody))
+		case "/oversized-checksums.sha256":
+			_, _ = w.Write(bytes.Repeat([]byte("a"), int(DefaultMaxChecksumsBytes)+16))
+		case "/HavenAMP-v1.4.0-core-windows-amd64.zip":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	newTestClient := func(apiPath string) *Client {
+		c := NewClient("1.3.0")
+		c.ReleaseAPIURL = srv.URL + apiPath
+		c.AllowHTTP = true
+		c.AllowedHosts = []string{"127.0.0.1"}
+		return c
+	}
+
+	t.Run("valid manifest and matching hash", func(t *testing.T) {
+		c := newTestClient("/release-with-checksums")
+		rel, err := c.CheckLatest(context.Background())
+		if err != nil {
+			t.Fatalf("CheckLatest error: %v", err)
+		}
+		if rel.ChecksumsURL == "" {
+			t.Fatal("expected ChecksumsURL to be detected case-insensitively")
+		}
+		checksums, err := c.FetchChecksums(context.Background(), rel.ChecksumsURL)
+		if err != nil {
+			t.Fatalf("FetchChecksums error: %v", err)
+		}
+		expected, err := LookupChecksum(checksums, rel.Assets[0].Name)
+		if err != nil {
+			t.Fatalf("LookupChecksum error: %v", err)
+		}
+		dest := filepath.Join(t.TempDir(), rel.Assets[0].Name)
+		if err := c.DownloadAsset(context.Background(), rel.Assets[0].DownloadURL, dest, expected, nil); err != nil {
+			t.Fatalf("DownloadAsset valid error: %v", err)
+		}
+		got, err := os.ReadFile(dest)
+		if err != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("downloaded file mismatch: err=%v", err)
+		}
+		if _, err := os.Stat(dest + ".part"); !os.IsNotExist(err) {
+			t.Fatalf("expected .part file to be removed, stat err=%v", err)
+		}
+	})
+
+	t.Run("hash mismatch removes temp file and fails", func(t *testing.T) {
+		c := newTestClient("/release-with-checksums")
+		dest := filepath.Join(t.TempDir(), "HavenAMP-v1.4.0-core-windows-amd64.zip")
+		err := c.DownloadAsset(context.Background(), srv.URL+"/HavenAMP-v1.4.0-core-windows-amd64.zip", dest, wrongHash, nil)
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "checksum") {
+			t.Fatalf("expected checksum mismatch error, got: %v", err)
+		}
+		if _, statErr := os.Stat(dest); !os.IsNotExist(statErr) {
+			t.Fatalf("dest file must not exist on checksum mismatch, statErr=%v", statErr)
+		}
+		if _, statErr := os.Stat(dest + ".part"); !os.IsNotExist(statErr) {
+			t.Fatalf("temp .part file must be deleted on checksum mismatch, statErr=%v", statErr)
+		}
+	})
+
+	t.Run("asset missing from manifest fails closed", func(t *testing.T) {
+		c := newTestClient("/release-with-checksums")
+		checksums, err := c.FetchChecksums(context.Background(), srv.URL+"/checksums.sha256")
+		if err != nil {
+			t.Fatalf("FetchChecksums error: %v", err)
+		}
+		if _, err := LookupChecksum(checksums, "HavenAMP-v1.4.0-full-windows-amd64.zip"); err == nil {
+			t.Fatal("expected error when asset is missing from manifest")
+		}
+	})
+
+	t.Run("release without checksums fails closed", func(t *testing.T) {
+		c := newTestClient("/release-without-checksums")
+		rel, err := c.CheckLatest(context.Background())
+		if err != nil {
+			t.Fatalf("CheckLatest error: %v", err)
+		}
+		if rel.ChecksumsURL != "" {
+			t.Fatalf("expected empty ChecksumsURL, got %q", rel.ChecksumsURL)
+		}
+		if _, err := c.FetchChecksums(context.Background(), rel.ChecksumsURL); err == nil {
+			t.Fatal("expected fail-closed error when checksums URL is empty")
+		}
+	})
+
+	t.Run("oversized manifest rejected", func(t *testing.T) {
+		c := newTestClient("/release-with-checksums")
+		if _, err := c.FetchChecksums(context.Background(), srv.URL+"/oversized-checksums.sha256"); err == nil {
+			t.Fatal("expected error for checksums manifest exceeding 64 KiB")
+		}
+	})
 }

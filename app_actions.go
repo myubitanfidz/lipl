@@ -1455,7 +1455,33 @@ func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.Ap
     defer dlCancel()
 
     client := updater.NewClient(config.AppVersion)
-    if err := client.DownloadAsset(dlCtx, downloadURL, zipPath, emitProgress); err != nil {
+    emitStage("validating", "Memverifikasi manifest checksums.sha256...", 2)
+    latest, err := client.CheckLatest(dlCtx)
+    if err != nil {
+        _ = os.RemoveAll(workDir)
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, fmt.Errorf("gagal memeriksa rilis terbaru untuk verifikasi SHA256: %w", err)
+    }
+    if strings.TrimSpace(latest.ChecksumsURL) == "" {
+        err := errors.New("rilis tidak menyertakan manifest checksums.sha256")
+        _ = os.RemoveAll(workDir)
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, err
+    }
+    checksums, err := client.FetchChecksums(dlCtx, latest.ChecksumsURL)
+    if err != nil {
+        _ = os.RemoveAll(workDir)
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, fmt.Errorf("gagal mengunduh manifest checksums.sha256: %w", err)
+    }
+    expectedSHA256, err := updater.LookupChecksum(checksums, assetName)
+    if err != nil {
+        _ = os.RemoveAll(workDir)
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, err
+    }
+
+    if err := client.DownloadAsset(dlCtx, downloadURL, zipPath, expectedSHA256, emitProgress); err != nil {
         _ = os.RemoveAll(workDir)
         emitStage("error", err.Error(), 0)
         return updater.ApplyResult{}, err

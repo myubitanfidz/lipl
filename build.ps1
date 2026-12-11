@@ -135,8 +135,23 @@ Cara Menjalankan:
         }
         Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
 
+        $checksumPath = Join-Path $distDir "checksums.sha256"
+        $releaseZips = Get-ChildItem -Path $distDir -Filter ("HavenAMP-{0}-*.zip" -f $verTag) -File | Sort-Object Name
+        $checksumLines = foreach ($zipFile in $releaseZips) {
+            $hash = (Get-FileHash -Path $zipFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "{0}  {1}" -f $hash, $zipFile.Name
+        }
+        $checksumContent = ($checksumLines -join "`n") + "`n"
+        [System.IO.File]::WriteAllText($checksumPath, $checksumContent, $utf8NoBom)
+
         $zipSizeMB = [Math]::Round((Get-Item $zipPath).Length / 1MB, 2)
         Write-Host ("Paket rilis HavenAMP $verTag berhasil dibuat: {0} ({1} MB)" -f $zipPath, $zipSizeMB) -ForegroundColor Green
+        Write-Host ("Manifest SHA256 diperbarui: {0} ({1} arsip)" -f $checksumPath, $releaseZips.Count) -ForegroundColor Green
+        Write-Host "Aset siap unggah ke GitHub Releases:" -ForegroundColor Cyan
+        foreach ($zipFile in $releaseZips) {
+            Write-Host ("  - {0}" -f $zipFile.FullName)
+        }
+        Write-Host ("  - {0}" -f $checksumPath)
     } finally {
         if (Test-Path $stageDir) {
             Remove-Item -Path $stageDir -Recurse -Force
