@@ -215,6 +215,53 @@ func TestCheckLatest_HTTPTest(t *testing.T) {
 	}
 }
 
+func TestCheckLatest_PrioritizesCoreAsset(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": "v1.4.0",
+			"assets": []map[string]any{
+				{
+					"name":                 "HavenAMP-v1.4.0-adminer-windows-amd64.zip",
+					"browser_download_url": srv.URL + "/HavenAMP-v1.4.0-adminer-windows-amd64.zip",
+					"size":                 100,
+				},
+				{
+					"name":                 "HavenAMP-v1.4.0-full-windows-amd64.zip",
+					"browser_download_url": srv.URL + "/HavenAMP-v1.4.0-full-windows-amd64.zip",
+					"size":                 200,
+				},
+				{
+					"name":                 "HavenAMP-v1.4.0-core-windows-amd64.zip",
+					"browser_download_url": srv.URL + "/HavenAMP-v1.4.0-core-windows-amd64.zip",
+					"size":                 300,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client := NewClient("1.3.0")
+	client.ReleaseAPIURL = srv.URL
+	client.AllowHTTP = true
+	client.AllowedHosts = []string{"127.0.0.1"}
+
+	res, err := client.CheckLatest(context.Background())
+	if err != nil {
+		t.Fatalf("CheckLatest error: %v", err)
+	}
+	if len(res.Assets) != 3 {
+		t.Fatalf("len(Assets) = %d, want 3", len(res.Assets))
+	}
+	if res.Assets[0].Kind != PackageKindCore || res.Assets[0].Name != "HavenAMP-v1.4.0-core-windows-amd64.zip" {
+		t.Fatalf("Assets[0] = %+v, want core asset first", res.Assets[0])
+	}
+	if res.Assets[1].Component != ComponentAdminer || res.Assets[2].Kind != PackageKindFull {
+		t.Fatalf("non-core asset order not preserved: %+v", res.Assets)
+	}
+}
+
 func TestStageAndValidateZip_Security(t *testing.T) {
 	t.Run("rejects zip-slip", func(t *testing.T) {
 		tmp := t.TempDir()

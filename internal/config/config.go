@@ -9,10 +9,12 @@ import (
     "strings"
 )
 
+// AppVersion menyimpan versi aplikasi HavenAMP (dapat di-override via -ldflags saat build).
+var AppVersion = "1.3.0"
+
 const (
     AppName              = "HavenAMP"
     DefaultInstallDir    = `C:\HavenAMP`
-    AppVersion           = "1.3.0"
     CurrentSchemaVersion = "1.0.0"
     DefaultHTTPPort      = 80
     DefaultHTTPSPort     = 443

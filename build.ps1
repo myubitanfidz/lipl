@@ -7,7 +7,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$verTag = "v" + ($Version -replace '^[vV]+', '')
+$cleanVersion = $Version -replace '^[vV]+', ''
+$verTag = "v" + $cleanVersion
 
 if (-not (Test-Path "go.mod") -or -not (Test-Path "wails.json")) {
     throw "Jalankan build.ps1 dari folder root proyek HavenAMP (tempat go.mod dan wails.json berada)."
@@ -35,7 +36,7 @@ if (-not $SkipTests) {
 }
 
 Write-Host "[2/4] Membangun aplikasi utama HavenAMP.exe (tanpa menghapus build\bin\runtime)..." -ForegroundColor Cyan
-wails build -ldflags "-s -w"
+wails build -ldflags "-s -w -X havenamp/internal/config.AppVersion=$cleanVersion"
 if ($LASTEXITCODE -ne 0) {
     throw "wails build gagal."
 }

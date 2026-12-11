@@ -84,7 +84,7 @@ export function UpdateModal({
         if (prev && assets.some((a) => a.name === prev)) {
           return prev;
         }
-        return assets[0]?.name ?? "";
+        return assets.find((a) => a.kind === "core")?.name ?? assets[0]?.name ?? "";
       });
     } catch (err) {
       setError(formatError(err));

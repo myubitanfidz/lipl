@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -241,6 +242,10 @@ func (c *Client) CheckLatest(ctx context.Context) (UpdateCheckResult, error) {
 			Label:       label,
 		})
 	}
+
+	sort.SliceStable(assets, func(i, j int) bool {
+		return assets[i].Kind == PackageKindCore && assets[j].Kind != PackageKindCore
+	})
 
 	latestVersion := trimVersionPrefix(rel.TagName)
 	return UpdateCheckResult{
