@@ -26,7 +26,10 @@ import type {
   UpdateCheckResult,
   ZipInstallResult,
   ZipPackageInfo,
-} from "../types/lipl";
+} from "../types/havenamp";
+
+export const HAVENAMP_EVENT_PREFIX = "havenamp:";
+export const HAVENAMP_STORAGE_PREFIX = "havenamp_";
 
 interface WailsAppBindings {
   GetAppVersion(): Promise<string>;
@@ -123,12 +126,12 @@ declare global {
 function getApp(): WailsAppBindings {
   const app = window.go?.main?.App;
   if (!app) {
-    throw new Error("Binding backend Wails tidak tersedia. Jalankan aplikasi lewat wails dev atau lipl.exe.");
+    throw new Error("Binding backend Wails tidak tersedia. Jalankan aplikasi lewat wails dev atau HavenAMP.exe.");
   }
   return app;
 }
 
-export const liplApi: WailsAppBindings = {
+export const havenampApi: WailsAppBindings = {
   GetAppVersion: () => getApp().GetAppVersion(),
   GetDashboardState: () => getApp().GetDashboardState(),
   CheckForUpdates: () => getApp().CheckForUpdates(),

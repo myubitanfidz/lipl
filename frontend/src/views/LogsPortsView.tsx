@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatError, liplApi } from "../lib/wailsBridge";
-import type { LogSource, PortStatus } from "../types/lipl";
+import { formatError, havenampApi } from "../lib/wailsBridge";
+import type { LogSource, PortStatus } from "../types/havenamp";
 
 const STACK_PROCESSES = new Set([
   "nginx",
@@ -32,7 +32,7 @@ export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewP
       }
       logInFlightRef.current = true;
       try {
-        const res = await liplApi.ReadLog(sourceId, 200);
+        const res = await havenampApi.ReadLog(sourceId, 200);
         setLines((prev) => {
           if (
             prev.length === res.lines.length &&
@@ -53,7 +53,7 @@ export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewP
 
   const loadPorts = useCallback(async () => {
     try {
-      const list = await liplApi.InspectCorePorts();
+      const list = await havenampApi.InspectCorePorts();
       setPorts(list);
     } catch (err) {
       onNotify("err", formatError(err));
@@ -61,7 +61,7 @@ export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewP
   }, [onNotify]);
 
   useEffect(() => {
-    liplApi
+    havenampApi
       .GetLogSources()
       .then((list) => {
         setSources(list);
@@ -111,7 +111,7 @@ export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewP
 
   const handleClearLog = async () => {
     try {
-      await liplApi.ClearLog(activeSource);
+      await havenampApi.ClearLog(activeSource);
       setLines([]);
       onNotify("ok", "Log berhasil dikosongkan.");
     } catch (err) {
@@ -122,7 +122,7 @@ export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewP
   const handleFreePort = async (port: number) => {
     setBusyPort(port);
     try {
-      await liplApi.FreeConflictingPort(port);
+      await havenampApi.FreeConflictingPort(port);
       await loadPorts();
       onNotify("ok", `Port ${port} berhasil dibebaskan.`);
     } catch (err) {

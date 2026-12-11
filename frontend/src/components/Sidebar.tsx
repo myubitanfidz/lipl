@@ -1,4 +1,5 @@
-import type { DashboardState, NavPage } from "../types/lipl";
+import type { DashboardState, NavPage } from "../types/havenamp";
+import { HavenAMPLogo } from "./HavenAMPLogo";
 
 interface SidebarProps {
   activePage: NavPage;
@@ -53,12 +54,15 @@ export function Sidebar({
       <div>
         <div className="brand">
           <div className="brand-row">
-            <h1 className="brand-title">lipl</h1>
+            <div className="brand-id">
+              <HavenAMPLogo size={24} />
+              <h1 className="brand-title">HavenAMP</h1>
+            </div>
             <button
               type="button"
               className="brand-version brand-version-btn"
               onClick={onOpenUpdater}
-              title="Cek pembaruan lipl"
+              title="Cek pembaruan HavenAMP"
             >
               {displayVersion}
             </button>

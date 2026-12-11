@@ -1,13 +1,14 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
+import { HavenAMPLogo } from "../components/HavenAMPLogo";
 import { PortConflictBanner } from "../components/PortConflictBanner";
-import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
+import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
   HealthReport,
   PHPQuickConfig,
   PortConflictInfo,
   SettingsPayload,
   SettingsResult,
-} from "../types/lipl";
+} from "../types/havenamp";
 import { ModulesView } from "./ModulesView";
 
 interface SettingsViewProps {
@@ -70,7 +71,7 @@ export function SettingsView({
 
   const loadSettings = useCallback(async () => {
     try {
-      const cfg = await liplApi.GetSettings();
+      const cfg = await havenampApi.GetSettings();
       setForm({
         httpPort: cfg.ports.http,
         httpsPort: cfg.ports.https,
@@ -87,7 +88,7 @@ export function SettingsView({
 
   const loadPHPQuick = useCallback(async () => {
     try {
-      const cfg = await liplApi.GetPHPQuickConfig();
+      const cfg = await havenampApi.GetPHPQuickConfig();
       setPhpQuickForm(cfg);
     } catch {
       // Keep defaults if PHP ini has not been initialized yet.
@@ -96,8 +97,8 @@ export function SettingsView({
 
   const loadPortConflicts = useCallback(async () => {
     try {
-      const list = await liplApi.GetPortConflicts();
-      setConflicts(Array.isArray(list) ? list : []);
+      const list = await havenampApi.GetPortConflicts();
+      setConflicts(Array.isArray(list) ? list : list ? [list] : []);
     } catch {
       // Non-fatal if conflict probe is unavailable.
     }
@@ -106,7 +107,7 @@ export function SettingsView({
   const runHealthCheck = useCallback(async () => {
     setBusyKey("health");
     try {
-      const report = await liplApi.RunHealthCheck();
+      const report = await havenampApi.RunHealthCheck();
       setHealth(report);
     } catch (err) {
       onNotify("err", formatError(err));
@@ -121,16 +122,19 @@ export function SettingsView({
     void loadPortConflicts();
     void runHealthCheck();
 
-    return subscribeWailsEvent<PortConflictInfo[]>("lipl:port-conflict", (payload) => {
-      setConflicts(Array.isArray(payload) ? payload : []);
-    });
+    return subscribeWailsEvent<PortConflictInfo[] | PortConflictInfo>(
+      "havenamp:port-conflict",
+      (payload) => {
+        setConflicts(Array.isArray(payload) ? payload : payload ? [payload] : []);
+      }
+    );
   }, [loadSettings, loadPHPQuick, loadPortConflicts, runHealthCheck]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusyKey("save");
     try {
-      const res = await liplApi.UpdateSettings(form);
+      const res = await havenampApi.UpdateSettings(form);
       await onRefreshDashboard();
       await Promise.all([runHealthCheck(), loadPortConflicts()]);
 
@@ -154,7 +158,7 @@ export function SettingsView({
   const handleReset = async () => {
     setBusyKey("reset");
     try {
-      const res = await liplApi.ResetDefaultSettings();
+      const res = await havenampApi.ResetDefaultSettings();
       setForm({
         httpPort: res.config.ports.http,
         httpsPort: res.config.ports.https,
@@ -178,7 +182,7 @@ export function SettingsView({
     e.preventDefault();
     setBusyKey("php-quick");
     try {
-      const updated = await liplApi.UpdatePHPQuickConfig({
+      const updated = await havenampApi.UpdatePHPQuickConfig({
         ...phpQuickForm,
         postMaxSize: phpQuickForm.uploadMaxFilesize,
       });
@@ -254,7 +258,7 @@ export function SettingsView({
             type="button"
             className="btn btn-ghost"
             onClick={() => onOpenUpdater?.()}
-            title="Cek dan pasang pembaruan lipl"
+            title="Cek dan pasang pembaruan HavenAMP"
           >
             <span>Cek &amp; Update</span>
             <span className="pill pill-round pill-muted">{versionLabel}</span>
@@ -264,7 +268,7 @@ export function SettingsView({
             type="button"
             className="btn btn-ghost"
             onClick={() =>
-              liplApi.OpenRuntimeFolder().catch((err) => onNotify("err", formatError(err)))
+              havenampApi.OpenRuntimeFolder().catch((err) => onNotify("err", formatError(err)))
             }
           >
             Open Runtime Folder
@@ -635,6 +639,41 @@ export function SettingsView({
                   </table>
                 </div>
               )}
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="panel-header">
+              <div className="brand-id">
+                <HavenAMPLogo size={28} />
+                <div>
+                  <h3 className="panel-title">Tentang &amp; Pembaruan HavenAMP</h3>
+                  <p className="panel-subtitle">
+                    Local Windows stack panel untuk Nginx, PHP, dan MySQL.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => onOpenUpdater?.()}
+              >
+                Cek Pembaruan
+              </button>
+            </div>
+            <div className="panel-body">
+              <div className="kv-list">
+                <div className="kv-row">
+                  <span>Versi Terpasang</span>
+                  <span className="mono">{versionLabel}</span>
+                </div>
+                <div className="kv-row">
+                  <span>Runtime Root</span>
+                  <span className="mono truncate" title={runtimeRoot || "-"}>
+                    {runtimeRoot || "-"}
+                  </span>
+                </div>
+              </div>
             </div>
           </section>
         </div>

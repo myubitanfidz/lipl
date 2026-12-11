@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PortConflictBanner } from "../components/PortConflictBanner";
-import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
+import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
   DashboardState,
   NavPage,
@@ -10,7 +10,7 @@ import type {
   ServiceStatus,
   SetupReport,
   ShareStatus,
-} from "../types/lipl";
+} from "../types/havenamp";
 
 interface HomeViewProps {
   dashboard: DashboardState | null;
@@ -52,8 +52,8 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
 
   const loadConflicts = useCallback(async () => {
     try {
-      const list = await liplApi.GetPortConflicts();
-      setConflicts(Array.isArray(list) ? list : []);
+      const list = await havenampApi.GetPortConflicts();
+      setConflicts(Array.isArray(list) ? list : list ? [list] : []);
     } catch {
       // Non-fatal if conflict check is unavailable.
     }
@@ -61,10 +61,10 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
 
   const loadTelemetry = useCallback(async () => {
     const [projectsRes, sslRes, shareRes, conflictsRes] = await Promise.allSettled([
-      liplApi.ListProjects(),
-      liplApi.GetSSLStatus(),
-      liplApi.GetShareStatus(),
-      liplApi.GetPortConflicts(),
+      havenampApi.ListProjects(),
+      havenampApi.GetSSLStatus(),
+      havenampApi.GetShareStatus(),
+      havenampApi.GetPortConflicts(),
     ]);
     if (projectsRes.status === "fulfilled") {
       setProjects(projectsRes.value);
@@ -84,10 +84,10 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
     let active = true;
     void (async () => {
       const [projectsRes, sslRes, shareRes, conflictsRes] = await Promise.allSettled([
-        liplApi.ListProjects(),
-        liplApi.GetSSLStatus(),
-        liplApi.GetShareStatus(),
-        liplApi.GetPortConflicts(),
+        havenampApi.ListProjects(),
+        havenampApi.GetSSLStatus(),
+        havenampApi.GetShareStatus(),
+        havenampApi.GetPortConflicts(),
       ]);
       if (!active) return;
       if (projectsRes.status === "fulfilled") {
@@ -107,10 +107,10 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
     const unsubShare = subscribeWailsEvent<ShareStatus>("share:updated", (payload) => {
       applyShareStatus(payload);
     });
-    const unsubConflict = subscribeWailsEvent<PortConflictInfo[]>(
-      "lipl:port-conflict",
+    const unsubConflict = subscribeWailsEvent<PortConflictInfo[] | PortConflictInfo>(
+      "havenamp:port-conflict",
       (payload) => {
-        setConflicts(Array.isArray(payload) ? payload : []);
+        setConflicts(Array.isArray(payload) ? payload : payload ? [payload] : []);
       }
     );
 
@@ -136,20 +136,20 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
 
   const handleStartAll = () =>
     runAction("start-all", async () => {
-      const res = await liplApi.StartAllServices();
+      const res = await havenampApi.StartAllServices();
       const detail = res.warnings?.length ? ` (${res.warnings.join(" | ")})` : "";
       onNotify(res.success ? "ok" : "warn", `${res.message}${detail}`);
     });
 
   const handleStopAll = () =>
     runAction("stop-all", async () => {
-      const res = await liplApi.StopAllServices();
+      const res = await havenampApi.StopAllServices();
       onNotify(res.success ? "ok" : "warn", res.message);
     });
 
   const handleOpenAdminer = () =>
     runAction("adminer", async () => {
-      const res = await liplApi.OpenAdminer();
+      const res = await havenampApi.OpenAdminer();
       if (res.message) {
         onNotify(res.success ? "ok" : "warn", res.message);
       }
@@ -157,7 +157,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
 
   const handleSetup = () =>
     runAction("setup", async () => {
-      const report = await liplApi.RunFirstTimeSetup();
+      const report = await havenampApi.RunFirstTimeSetup();
       setSetupReport(report);
       await loadTelemetry();
       if (report.ready) {
@@ -173,13 +173,13 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
   const handleToggleShare = (project: Project, isSharing: boolean) =>
     runAction(`share-${project.id}`, async () => {
       if (isSharing) {
-        await liplApi.StopProjectShare(project.id);
+        await havenampApi.StopProjectShare(project.id);
         onNotify("ok", `Stopped tunnel for ${project.domain}`);
       } else {
-        const tunnel = await liplApi.StartProjectShare(project.id);
+        const tunnel = await havenampApi.StartProjectShare(project.id);
         onNotify("ok", `Sharing ${project.domain} at ${tunnel.publicUrl}`);
       }
-      const nextShare = await liplApi.GetShareStatus();
+      const nextShare = await havenampApi.GetShareStatus();
       applyShareStatus(nextShare);
     });
 
@@ -357,7 +357,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
                       disabled={busyKey !== null}
                       onClick={() =>
                         runAction(`reload-${svc.id}`, async () => {
-                          await liplApi.ReloadService(svc.id);
+                          await havenampApi.ReloadService(svc.id);
                           onNotify("ok", `${getServiceLabel(svc)} restarted.`);
                         })
                       }
@@ -370,7 +370,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
                       disabled={busyKey !== null}
                       onClick={() =>
                         runAction(`stop-${svc.id}`, async () => {
-                          await liplApi.StopService(svc.id);
+                          await havenampApi.StopService(svc.id);
                           onNotify("ok", `${getServiceLabel(svc)} stopped.`);
                         })
                       }
@@ -385,7 +385,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
                     disabled={busyKey !== null || !svc.installed}
                     onClick={() =>
                       runAction(`start-${svc.id}`, async () => {
-                        await liplApi.StartService(svc.id);
+                        await havenampApi.StartService(svc.id);
                         onNotify("ok", `${getServiceLabel(svc)} started on :${svc.port}.`);
                       })
                     }
@@ -470,7 +470,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
                         className="btn btn-xs btn-ghost"
                         disabled={busyKey !== null}
                         onClick={() =>
-                          liplApi
+                          havenampApi
                             .OpenProjectInBrowser(project.domain)
                             .catch((err) => onNotify("err", formatError(err)))
                         }
@@ -563,7 +563,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
             type="button"
             className="btn btn-sm btn-ghost"
             onClick={() =>
-              liplApi.OpenTerminal().catch((err) => onNotify("err", formatError(err)))
+              havenampApi.OpenTerminal().catch((err) => onNotify("err", formatError(err)))
             }
           >
             Open Terminal
@@ -572,7 +572,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
             type="button"
             className="btn btn-sm btn-ghost"
             onClick={() =>
-              liplApi.OpenRuntimeFolder().catch((err) => onNotify("err", formatError(err)))
+              havenampApi.OpenRuntimeFolder().catch((err) => onNotify("err", formatError(err)))
             }
           >
             Open Runtime Folder

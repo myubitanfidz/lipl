@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { NewProjectModal } from "../components/NewProjectModal";
-import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
+import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
   CreateProjectResult,
   Project,
@@ -9,7 +9,7 @@ import type {
   ShareProvider,
   ShareStatus,
   TunnelInfo,
-} from "../types/lipl";
+} from "../types/havenamp";
 
 function CloudflareHelpDetails() {
   return (
@@ -20,7 +20,7 @@ function CloudflareHelpDetails() {
           <li>
             <strong>Cloudflare Quick Tunnel (<span className="mono">trycloudflare.com</span>):</strong>{" "}
             Gratis tanpa akun atau token, menghasilkan URL HTTPS sementara yang berubah tiap sesi,
-            dan hanya aktif selama laptop menyala serta <span className="mono">lipl</span> + Nginx
+            dan hanya aktif selama laptop menyala serta <span className="mono">HavenAMP</span> + Nginx
             berjalan.
           </li>
           <li>
@@ -37,7 +37,7 @@ function CloudflareHelpDetails() {
             <code className="mono">cloudflared tunnel run --token &lt;TOKEN&gt;</code> (atau pasang
             service) &rarr; tambah <em>Public Hostname</em> subdomain ke{" "}
             <span className="mono">HTTP</span> <code className="mono">127.0.0.1:80</code>{" "}
-            (sesuaikan port HTTP <span className="mono">lipl</span>), lalu isi{" "}
+            (sesuaikan port HTTP <span className="mono">HavenAMP</span>), lalu isi{" "}
             <strong>HTTP Host Header</strong> sesuai domain lokal proyek (mis.{" "}
             <code className="mono">proyek.test</code>) di{" "}
             <em>Additional application settings &gt; HTTP Settings</em>.
@@ -105,10 +105,10 @@ export function ProjectsView({
   const loadData = useCallback(async () => {
     try {
       const [list, ssl, share, trusted] = await Promise.all([
-        liplApi.ListProjects(),
-        liplApi.GetSSLStatus(),
-        liplApi.GetShareStatus(),
-        liplApi.IsRootCATrusted().catch(() => null),
+        havenampApi.ListProjects(),
+        havenampApi.GetSSLStatus(),
+        havenampApi.GetShareStatus(),
+        havenampApi.IsRootCATrusted().catch(() => null),
       ]);
       setProjects(list);
       setSSLStatus(ssl);
@@ -164,7 +164,7 @@ export function ProjectsView({
       }
       shareInFlightRef.current = true;
       try {
-        const next = await liplApi.GetShareStatus();
+        const next = await havenampApi.GetShareStatus();
         applyShareStatus(next);
       } catch {
         // Abaikan error polling latar belakang sementara.
@@ -196,7 +196,7 @@ export function ProjectsView({
     async (folderPath: string, domainOverride: string) => {
       setBusyKey("add-project");
       try {
-        const res = await liplApi.AddProject(folderPath, domainOverride);
+        const res = await havenampApi.AddProject(folderPath, domainOverride);
         setProjects(res.projects);
         setCustomDomain("");
         await onRefreshDashboard();
@@ -226,7 +226,7 @@ export function ProjectsView({
 
   const handlePickAndAdd = async () => {
     try {
-      const folder = await liplApi.PickFolderDialog("Pilih Folder Proyek Web");
+      const folder = await havenampApi.PickFolderDialog("Pilih Folder Proyek Web");
       if (!folder) {
         return;
       }
@@ -239,12 +239,12 @@ export function ProjectsView({
   const handleTrustRootCA = async () => {
     setBusyKey("trust-ca");
     try {
-      const next = await liplApi.TrustLocalRootCA();
+      const next = await havenampApi.TrustLocalRootCA();
       setSSLStatus(next);
-      const trusted = await liplApi.IsRootCATrusted().catch(() => next.rootTrusted);
+      const trusted = await havenampApi.IsRootCATrusted().catch(() => next.rootTrusted);
       setRootCATrusted(trusted);
       if (trusted || next.rootTrusted) {
-        onNotify("ok", "Root CA lokal lipl berhasil dipasang ke Windows Trusted Root Store.");
+        onNotify("ok", "Root CA lokal HavenAMP berhasil dipasang ke Windows Trusted Root Store.");
       } else {
         onNotify("warn", "Root CA tercetak, tetapi belum terdeteksi di Windows Root Store.");
       }
@@ -281,7 +281,7 @@ export function ProjectsView({
     setBusyKey("switch-provider");
     handleCancelEditNgrokToken();
     try {
-      const next = await liplApi.SetShareProvider(nextProvider);
+      const next = await havenampApi.SetShareProvider(nextProvider);
       applyShareStatus(next);
     } catch (err) {
       onNotify("err", formatError(err));
@@ -294,7 +294,7 @@ export function ProjectsView({
     setBusyKey("download-cf");
     setDownloadProgress(null);
     try {
-      const next = await liplApi.DownloadCloudflared();
+      const next = await havenampApi.DownloadCloudflared();
       applyShareStatus(next);
       onNotify("ok", "cloudflared.exe berhasil diunduh dan siap dipakai untuk Share Publik.");
     } catch (err) {
@@ -309,7 +309,7 @@ export function ProjectsView({
     setBusyKey("download-ngrok");
     setDownloadProgress(null);
     try {
-      const next = await liplApi.DownloadNgrok();
+      const next = await havenampApi.DownloadNgrok();
       applyShareStatus(next);
       onNotify("ok", "ngrok.exe berhasil dipasang di runtime/bin/ngrok.");
     } catch (err) {
@@ -330,7 +330,7 @@ export function ProjectsView({
     }
     setBusyKey("save-ngrok-token");
     try {
-      const next = await liplApi.SaveNgrokAuthToken(ngrokTokenInput.trim());
+      const next = await havenampApi.SaveNgrokAuthToken(ngrokTokenInput.trim());
       applyShareStatus(next);
       setNgrokTokenInput("");
       setNgrokTokenDirty(false);
@@ -361,13 +361,13 @@ export function ProjectsView({
     setBusyKey(`share-${project.id}`);
     try {
       if (activeTunnel) {
-        await liplApi.StopProjectShare(project.id);
-        const next = await liplApi.GetShareStatus();
+        await havenampApi.StopProjectShare(project.id);
+        const next = await havenampApi.GetShareStatus();
         applyShareStatus(next);
         onNotify("ok", `Share publik untuk ${project.domain} dihentikan.`);
       } else {
-        const tunnel = await liplApi.StartProjectShareWithProvider(project.id, selectedProvider);
-        const next = await liplApi.GetShareStatus();
+        const tunnel = await havenampApi.StartProjectShareWithProvider(project.id, selectedProvider);
+        const next = await havenampApi.GetShareStatus();
         applyShareStatus(next);
         onNotify("ok", `Proyek ${project.domain} aktif di ${tunnel.publicUrl}`);
       }
@@ -381,8 +381,8 @@ export function ProjectsView({
   const handleStopAllShares = async () => {
     setBusyKey("stop-all-shares");
     try {
-      await liplApi.StopAllShares();
-      const next = await liplApi.GetShareStatus();
+      await havenampApi.StopAllShares();
+      const next = await havenampApi.GetShareStatus();
       applyShareStatus(next);
       onNotify("ok", "Seluruh tunnel publik aktif telah dihentikan.");
     } catch (err) {
@@ -405,9 +405,9 @@ export function ProjectsView({
     setBusyKey(`ssl-${project.id}`);
     try {
       const nextEnabled = !project.sslEnabled;
-      const res = await liplApi.ToggleProjectSSL(project.id, nextEnabled);
+      const res = await havenampApi.ToggleProjectSSL(project.id, nextEnabled);
       setProjects(res.projects);
-      const updatedSSL = await liplApi.GetSSLStatus();
+      const updatedSSL = await havenampApi.GetSSLStatus();
       setSSLStatus(updatedSSL);
 
       if (res.warning) {
@@ -430,11 +430,11 @@ export function ProjectsView({
   const handleRelocate = async (project: Project) => {
     setBusyKey(`relocate-${project.id}`);
     try {
-      const newFolder = await liplApi.PickFolderDialog(`Pindahkan Lokasi ${project.domain}`);
+      const newFolder = await havenampApi.PickFolderDialog(`Pindahkan Lokasi ${project.domain}`);
       if (!newFolder) {
         return;
       }
-      const res = await liplApi.RelocateProject(project.id, newFolder);
+      const res = await havenampApi.RelocateProject(project.id, newFolder);
       setProjects(res.projects);
       onNotify(
         res.warning ? "warn" : "ok",
@@ -450,9 +450,9 @@ export function ProjectsView({
   const handleRemove = async (project: Project) => {
     setBusyKey(`remove-${project.id}`);
     try {
-      const res = await liplApi.RemoveProject(project.id);
+      const res = await havenampApi.RemoveProject(project.id);
       setProjects(res.projects);
-      const nextShare = await liplApi.GetShareStatus();
+      const nextShare = await havenampApi.GetShareStatus();
       applyShareStatus(nextShare);
       await onRefreshDashboard();
       onNotify(
@@ -469,7 +469,7 @@ export function ProjectsView({
   const handleSyncHosts = async () => {
     setBusyKey("sync-hosts");
     try {
-      const res = await liplApi.SyncAllVHostsAndHosts();
+      const res = await havenampApi.SyncAllVHostsAndHosts();
       setProjects(res.projects);
       if (res.warning) {
         onNotify("warn", res.warning);
@@ -740,7 +740,7 @@ export function ProjectsView({
                         type="button"
                         className="btn btn-xs btn-ghost"
                         onClick={() =>
-                          liplApi
+                          havenampApi
                             .OpenExternalURL(
                               "https://dashboard.ngrok.com/get-started/your-authtoken"
                             )
@@ -1004,7 +1004,7 @@ export function ProjectsView({
                         type="button"
                         className="btn btn-sm btn-primary"
                         onClick={() =>
-                          liplApi
+                          havenampApi
                             .OpenProjectInBrowser(project.domain)
                             .catch((err) => onNotify("err", formatError(err)))
                         }
@@ -1038,7 +1038,7 @@ export function ProjectsView({
                         type="button"
                         className="btn btn-sm btn-ghost"
                         onClick={() =>
-                          liplApi
+                          havenampApi
                             .OpenFolderInExplorer(project.rootPath)
                             .catch((err) => onNotify("err", formatError(err)))
                         }
@@ -1051,7 +1051,7 @@ export function ProjectsView({
                         title="Buka Terminal di Folder Proyek"
                         aria-label={`Buka Terminal untuk ${project.domain}`}
                         onClick={() =>
-                          liplApi
+                          havenampApi
                             .OpenProjectTerminal(project.rootPath)
                             .catch((err) => onNotify("err", formatError(err)))
                         }
@@ -1078,7 +1078,7 @@ export function ProjectsView({
                         title="Buka di VS Code"
                         aria-label={`Buka ${project.domain} di VS Code`}
                         onClick={() =>
-                          liplApi
+                          havenampApi
                             .OpenProjectInVSCode(project.rootPath)
                             .catch((err) => onNotify("err", formatError(err)))
                         }
@@ -1147,7 +1147,7 @@ export function ProjectsView({
                             type="button"
                             className="btn btn-xs btn-primary"
                             onClick={() =>
-                              liplApi
+                              havenampApi
                                 .OpenExternalURL(activeTunnel.publicUrl)
                                 .catch((err) => onNotify("err", formatError(err)))
                             }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatError, liplApi } from "../lib/wailsBridge";
-import type { ModulesState, ZipPackageInfo } from "../types/lipl";
+import { formatError, havenampApi } from "../lib/wailsBridge";
+import type { ModulesState, ZipPackageInfo } from "../types/havenamp";
 
 interface ModulesViewProps {
   embedded?: boolean;
@@ -26,7 +26,7 @@ export function ModulesView({
 
   const loadModules = useCallback(async () => {
     try {
-      const data = await liplApi.GetModulesState();
+      const data = await havenampApi.GetModulesState();
       setState(data);
     } catch (err) {
       onNotify("err", formatError(err));
@@ -41,7 +41,7 @@ export function ModulesView({
     async (zipPath: string) => {
       setBusyKey("inspect-zip");
       try {
-        const info = await liplApi.InspectBinaryZip(zipPath);
+        const info = await havenampApi.InspectBinaryZip(zipPath);
         setPendingZip(info);
         onNotify("ok", `Terdeteksi paket ${info.displayName} (${info.versionName}).`);
       } catch (err) {
@@ -65,7 +65,7 @@ export function ModulesView({
 
   const handlePickZip = async () => {
     try {
-      const zipPath = await liplApi.PickZipFileDialog(
+      const zipPath = await havenampApi.PickZipFileDialog(
         "Pilih Arsip ZIP PHP NTS, Nginx, atau MySQL"
       );
       if (!zipPath) {
@@ -83,7 +83,7 @@ export function ModulesView({
     }
     setBusyKey("install-zip");
     try {
-      const res = await liplApi.InstallBinaryZip(
+      const res = await havenampApi.InstallBinaryZip(
         pendingZip.zipPath,
         pendingZip.kind === "php" ? activatePHPOnInstall : false
       );
@@ -113,7 +113,7 @@ export function ModulesView({
   const handleSwitchPHP = async (versionName: string) => {
     setBusyKey(`php-${versionName}`);
     try {
-      await liplApi.SwitchPHPVersion(versionName);
+      await havenampApi.SwitchPHPVersion(versionName);
       await loadModules();
       await onRefreshDashboard();
       onNotify("ok", `Versi PHP aktif berpindah ke ${versionName}.`);
@@ -127,7 +127,7 @@ export function ModulesView({
   const handleToggleExt = async (extName: string, nextEnabled: boolean) => {
     setBusyKey(`ext-${extName}`);
     try {
-      await liplApi.TogglePHPExtension(extName, nextEnabled);
+      await havenampApi.TogglePHPExtension(extName, nextEnabled);
       await loadModules();
       onNotify("ok", `Ekstensi ${extName} ${nextEnabled ? "diaktifkan" : "dinonaktifkan"}.`);
     } catch (err) {

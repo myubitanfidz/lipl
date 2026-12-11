@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { formatError, liplApi } from "../lib/wailsBridge";
-import type { PortConflictInfo, SettingsResult } from "../types/lipl";
+import { formatError, havenampApi } from "../lib/wailsBridge";
+import type { PortConflictInfo, SettingsResult } from "../types/havenamp";
 
 interface PortConflictBannerProps {
   conflicts: PortConflictInfo[];
@@ -26,7 +26,7 @@ export function PortConflictBanner({
     }
     setSwitching(true);
     try {
-      const res = await liplApi.SwitchToSafePorts();
+      const res = await havenampApi.SwitchToSafePorts();
       if (res.warnings?.length) {
         onNotify("warn", `Port dipindahkan dengan catatan: ${res.warnings.join(" | ")}`);
       } else {
@@ -43,11 +43,10 @@ export function PortConflictBanner({
   return (
     <div className="notice notice-warn port-conflict-banner" role="alert">
       <div className="port-conflict-head">
-        <div>
+        <div className="port-conflict-head-copy">
           <strong>Konflik Port Terdeteksi</strong>
           <span className="port-conflict-sub">
-            {" "}
-            — Port berikut sedang dipakai proses lain di Windows.
+            Port berikut sedang dipakai proses lain di Windows.
           </span>
         </div>
         <button
@@ -81,9 +80,6 @@ export function PortConflictBanner({
                   </>
                 ) : null}
               </span>
-              {item.message ? (
-                <span className="port-conflict-msg">{item.message}</span>
-              ) : null}
             </li>
           );
         })}

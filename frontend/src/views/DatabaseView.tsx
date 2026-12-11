@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { formatError, liplApi } from "../lib/wailsBridge";
-import type { DatabaseInfo, DatabaseOverview } from "../types/lipl";
+import { formatError, havenampApi } from "../lib/wailsBridge";
+import type { DatabaseInfo, DatabaseOverview } from "../types/havenamp";
 
 interface DatabaseViewProps {
   droppedSQLPath: string | null;
@@ -25,11 +25,11 @@ export function DatabaseView({
 
   const loadData = useCallback(async () => {
     try {
-      const overview = await liplApi.GetDatabaseInfo();
+      const overview = await havenampApi.GetDatabaseInfo();
       setInfo(overview);
 
       if (overview.mysql.running) {
-        const list = await liplApi.ListDatabases();
+        const list = await havenampApi.ListDatabases();
         setDatabases(list);
         setImportTargetDB((current) => {
           if (current && list.some((d) => d.name === current)) {
@@ -63,10 +63,10 @@ export function DatabaseView({
     setBusyKey("mysql-toggle");
     try {
       if (info.mysql.running) {
-        await liplApi.StopService("mysql");
+        await havenampApi.StopService("mysql");
         onNotify("ok", "MySQL dihentikan dengan aman.");
       } else {
-        await liplApi.StartService("mysql");
+        await havenampApi.StartService("mysql");
         onNotify("ok", `MySQL berjalan di port ${info.port}.`);
       }
       await loadData();
@@ -81,7 +81,7 @@ export function DatabaseView({
   const handleOpenAdminer = async () => {
     setBusyKey("adminer");
     try {
-      const res = await liplApi.OpenAdminer();
+      const res = await havenampApi.OpenAdminer();
       if (res.warnings && res.warnings.length > 0) {
         onNotify("warn", `${res.message} (${res.warnings.join(" | ")})`);
       } else {
@@ -102,7 +102,7 @@ export function DatabaseView({
     }
     setBusyKey("create-db");
     try {
-      await liplApi.CreateDatabase(cleaned);
+      await havenampApi.CreateDatabase(cleaned);
       setNewDBName("");
       await loadData();
       setImportTargetDB(cleaned);
@@ -121,7 +121,7 @@ export function DatabaseView({
     }
     setBusyKey(`drop-${dbName}`);
     try {
-      await liplApi.DropDatabase(dbName);
+      await havenampApi.DropDatabase(dbName);
       setConfirmDropDB(null);
       await loadData();
       onNotify("ok", `Database ${dbName} telah dihapus.`);
@@ -136,11 +136,11 @@ export function DatabaseView({
     setBusyKey(`import-${dbName}`);
     try {
       const sqlFile =
-        presetFile || (await liplApi.PickSQLFileDialog(`Pilih File .sql untuk ${dbName}`));
+        presetFile || (await havenampApi.PickSQLFileDialog(`Pilih File .sql untuk ${dbName}`));
       if (!sqlFile) {
         return;
       }
-      await liplApi.ImportDatabaseSQL(dbName, sqlFile);
+      await havenampApi.ImportDatabaseSQL(dbName, sqlFile);
       if (presetFile) {
         setPendingSQLPath(null);
       }
@@ -156,11 +156,11 @@ export function DatabaseView({
   const handleExportForDB = async (dbName: string) => {
     setBusyKey(`export-${dbName}`);
     try {
-      const outPath = await liplApi.SaveSQLFileDialog(`${dbName}.sql`);
+      const outPath = await havenampApi.SaveSQLFileDialog(`${dbName}.sql`);
       if (!outPath) {
         return;
       }
-      await liplApi.ExportDatabaseSQL(dbName, outPath);
+      await havenampApi.ExportDatabaseSQL(dbName, outPath);
       onNotify("ok", `Database ${dbName} berhasil diekspor ke ${outPath}.`);
     } catch (err) {
       onNotify("err", formatError(err));

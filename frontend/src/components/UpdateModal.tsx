@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
+import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
   UpdateAsset,
   UpdateCheckResult,
   UpdateProgressEvent,
-} from "../types/lipl";
+} from "../types/havenamp";
+import { HavenAMPLogo } from "./HavenAMPLogo";
 
 interface UpdateModalProps {
   open: boolean;
@@ -53,7 +54,7 @@ function isOutsideDialog(e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLD
   );
 }
 
-/** Modal native <dialog> untuk memeriksa rilis terbaru dan menerapkan pembaruan lipl. */
+/** Modal native <dialog> untuk memeriksa rilis terbaru dan menerapkan pembaruan HavenAMP. */
 export function UpdateModal({
   open,
   currentVersion,
@@ -76,7 +77,7 @@ export function UpdateModal({
     setChecking(true);
     setError(null);
     try {
-      const res = await liplApi.CheckForUpdates();
+      const res = await havenampApi.CheckForUpdates();
       setResult(res);
       const assets = res.assets ?? [];
       setSelectedAssetName((prev) => {
@@ -143,7 +144,7 @@ export function UpdateModal({
 
     let keepApplying = false;
     try {
-      const res = await liplApi.ApplyUpdateAsset(
+      const res = await havenampApi.ApplyUpdateAsset(
         selectedAsset.name,
         selectedAsset.downloadUrl
       );
@@ -250,9 +251,12 @@ export function UpdateModal({
     >
       <div className="update-modal-card">
         <header className="update-modal-head">
-          <h1 id="update-modal-title" className="update-modal-title">
-            Pembaruan lipl
-          </h1>
+          <div className="update-modal-title-wrap">
+            <HavenAMPLogo size={24} />
+            <h1 id="update-modal-title" className="update-modal-title">
+              Pembaruan HavenAMP
+            </h1>
+          </div>
           <span className={statusPillClass}>{statusPillLabel}</span>
         </header>
 

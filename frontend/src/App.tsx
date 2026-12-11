@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { ToastHost, type ToastHostHandle, type ToastTone } from "./components/ToastHost";
 import { UpdateModal } from "./components/UpdateModal";
-import { formatError, liplApi, subscribeWailsEvent } from "./lib/wailsBridge";
-import type { DashboardState, NavPage } from "./types/lipl";
+import { formatError, havenampApi, subscribeWailsEvent } from "./lib/wailsBridge";
+import type { DashboardState, NavPage } from "./types/havenamp";
 import { DatabaseView } from "./views/DatabaseView";
 import { HomeView } from "./views/HomeView";
 import { LogsPortsView } from "./views/LogsPortsView";
@@ -44,7 +44,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    liplApi
+    havenampApi
       .GetAppVersion()
       .then((ver) => {
         if (ver) {
@@ -57,7 +57,7 @@ export default function App() {
   useEffect(() => {
     const onVisChange = () => setDocHidden(document.hidden);
     document.addEventListener("visibilitychange", onVisChange);
-    const unsub = subscribeWailsEvent<WindowVisibilityEvent>("lipl:window-visibility", (payload) => {
+    const unsub = subscribeWailsEvent<WindowVisibilityEvent>("havenamp:window-visibility", (payload) => {
       if (typeof payload?.visible === "boolean") {
         setWindowVisible(payload.visible);
       }
@@ -75,7 +75,7 @@ export default function App() {
       }
       dashboardInFlightRef.current = true;
       try {
-        const state = await liplApi.GetDashboardState();
+        const state = await havenampApi.GetDashboardState();
         if (!coldStartRecordedRef.current) {
           coldStartRecordedRef.current = true;
           setColdStartMs(Math.max(1, Math.round(performance.now())));
@@ -110,7 +110,7 @@ export default function App() {
 
   // Arahkan file .zip ke Modul & Versi, .sql ke Database, dan folder ke Proyek.
   useEffect(() => {
-    return subscribeWailsEvent<string[]>("lipl:file-drop", (paths) => {
+    return subscribeWailsEvent<string[]>("havenamp:file-drop", (paths) => {
       if (!Array.isArray(paths) || paths.length === 0) {
         return;
       }
@@ -132,7 +132,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    return subscribeWailsEvent<TrayNoticeEvent>("lipl:state-changed", (payload) => {
+    return subscribeWailsEvent<TrayNoticeEvent>("havenamp:state-changed", (payload) => {
       void refreshDashboard();
       if (payload?.message) {
         notify(payload.tone ?? "ok", payload.message);
@@ -155,12 +155,12 @@ export default function App() {
   const handleToggleMinimizeToTray = useCallback(
     async (enabled: boolean) => {
       try {
-        await liplApi.SetMinimizeToTray(enabled);
+        await havenampApi.SetMinimizeToTray(enabled);
         await refreshDashboard();
         notify(
           "ok",
           enabled
-            ? "Tombol tutup akan menyembunyikan lipl ke System Tray."
+            ? "Tombol tutup akan menyembunyikan HavenAMP ke System Tray."
             : "Tombol tutup akan langsung menghentikan aplikasi."
         );
       } catch (err) {
@@ -171,7 +171,7 @@ export default function App() {
   );
 
   const handleQuitApp = useCallback(() => {
-    liplApi.QuitApp().catch((err) => notify("err", formatError(err)));
+    havenampApi.QuitApp().catch((err) => notify("err", formatError(err)));
   }, [notify]);
 
   const currentAppVersion = dashboard?.appVersion || appVersion;

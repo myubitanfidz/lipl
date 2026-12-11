@@ -1,10 +1,10 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { formatError, liplApi, subscribeWailsEvent } from "../lib/wailsBridge";
+import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
   CreateProjectProgress,
   CreateProjectResult,
   ProjectTemplate,
-} from "../types/lipl";
+} from "../types/havenamp";
 
 interface NewProjectModalProps {
   open: boolean;
@@ -149,7 +149,7 @@ export function NewProjectModal({
         setProgressMeta(null);
         setCanceling(false);
 
-        void liplApi
+        void havenampApi
           .GetDefaultProjectsDir()
           .then((dir) => {
             if (dir) {
@@ -213,7 +213,7 @@ export function NewProjectModal({
       return;
     }
     try {
-      const picked = await liplApi.PickFolderDialog("Pilih Folder Induk Proyek");
+      const picked = await havenampApi.PickFolderDialog("Pilih Folder Induk Proyek");
       if (picked) {
         setParentDir(picked);
       }
@@ -233,7 +233,7 @@ export function NewProjectModal({
     setCanceling(true);
     setLogs((prev) => [...prev, "Membatalkan pembuatan proyek..."]);
     try {
-      await liplApi.CancelProjectCreate();
+      await havenampApi.CancelProjectCreate();
     } catch (err) {
       onNotify("err", formatError(err));
       setCanceling(false);
@@ -270,7 +270,7 @@ export function NewProjectModal({
     setProgressMeta({ stage: "preparing", percent: 0 });
 
     try {
-      const res = await liplApi.CreateProject({
+      const res = await havenampApi.CreateProject({
         name: trimmedName,
         template,
         parentDir: parentDir.trim() || undefined,

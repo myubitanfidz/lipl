@@ -177,6 +177,17 @@ body {
   gap: var(--space-2);
 }
 
+.brand-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.brand-id svg {
+  flex-shrink: 0;
+}
+
 .brand-title {
   margin: 0;
   font-size: 17px;
@@ -1886,6 +1897,17 @@ dialog.update-modal::backdrop {
   border-bottom: 1px solid var(--border);
 }
 
+.update-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.update-modal-title-wrap svg {
+  flex-shrink: 0;
+}
+
 .update-modal-title {
   margin: 0;
   font-size: 16px;
@@ -2172,17 +2194,32 @@ dialog.project-modal {
 }
 
 .port-conflict-banner {
+  display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
 .port-conflict-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
+}
+
+.port-conflict-head-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+
+.port-conflict-head .btn {
+  flex-shrink: 0;
+  align-self: center;
 }
 
 .port-conflict-sub {
@@ -2192,10 +2229,12 @@ dialog.project-modal {
 
 .port-conflict-list {
   margin: 0;
+  padding-top: var(--space-2);
   padding-inline-start: 18px;
+  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   font-size: 12px;
 }
 
@@ -2203,9 +2242,6 @@ dialog.project-modal {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
-}
-
-.port-conflict-msg {
-  opacity: 0.85;
+  gap: 4px 8px;
+  line-height: 1.45;
 }
