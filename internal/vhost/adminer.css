@@ -307,7 +307,7 @@ textarea.sqlarea,
 }
 
 /* Sticky Table Filter in Sidebar */
-.lipl-table-filter {
+.havenamp-table-filter {
     position: sticky;
     top: var(--topbar-h);
     z-index: 3;
@@ -316,7 +316,7 @@ textarea.sqlarea,
     border-bottom: 1px solid var(--border);
 }
 
-.lipl-table-filter input[type="search"],
+.havenamp-table-filter input[type="search"],
 #menu input[type="search"] {
     width: 100%;
     height: var(--control-h);
@@ -377,7 +377,7 @@ textarea.sqlarea,
     font-weight: 600;
 }
 
-/* Fixed Top Navigation Bar (#breadcrumb, #lipl-theme-switch, #lang, .logout) */
+/* Fixed Top Navigation Bar (#breadcrumb, #havenamp-theme-switch, #lang, .logout) */
 #breadcrumb {
     position: fixed;
     top: 0;
@@ -408,7 +408,7 @@ textarea.sqlarea,
     color: var(--accent);
 }
 
-#lipl-theme-switch {
+#havenamp-theme-switch {
     position: fixed;
     top: 10px;
     right: 112px;
@@ -423,11 +423,11 @@ textarea.sqlarea,
     z-index: 26;
 }
 
-body:not(:has(.logout)) #lipl-theme-switch {
+body:not(:has(.logout)) #havenamp-theme-switch {
     right: 16px;
 }
 
-#lipl-theme-switch button {
+#havenamp-theme-switch button {
     height: 26px;
     min-height: 26px;
     padding: 0 9px;
@@ -440,12 +440,12 @@ body:not(:has(.logout)) #lipl-theme-switch {
     cursor: pointer;
 }
 
-#lipl-theme-switch button:hover {
+#havenamp-theme-switch button:hover {
     color: var(--text);
     background: var(--surface-hover);
 }
 
-#lipl-theme-switch button.active {
+#havenamp-theme-switch button.active {
     color: #ffffff;
     background: var(--accent);
 }
@@ -974,7 +974,7 @@ textarea.sqlarea,
     }
 
     #menu h1,
-    .lipl-table-filter {
+    .havenamp-table-filter {
         position: static;
     }
 
@@ -989,7 +989,7 @@ textarea.sqlarea,
         white-space: normal;
     }
 
-    #lipl-theme-switch {
+    #havenamp-theme-switch {
         position: static;
         margin: 10px 16px 0;
     }

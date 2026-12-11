@@ -56,7 +56,7 @@ type shellExecuteInfoW struct {
 // ErrUACCancelled menandakan pengguna menolak dialog persetujuan Administrator Windows.
 var ErrUACCancelled = errors.New("elevasi UAC dibatalkan oleh pengguna")
 
-// RunHostsHelperElevated menjalankan binary lipl-hosts.exe dengan elevasi UAC
+// RunHostsHelperElevated menjalankan binary havenamp-hosts.exe dengan elevasi UAC
 // untuk memperbarui file hosts Windows dan membersihkan cache DNS.
 func RunHostsHelperElevated(ctx context.Context, helperExePath string, tmpDir string, domains []string) error {
     validated, err := sanitizeDomainList(domains)
@@ -68,7 +68,7 @@ func RunHostsHelperElevated(ctx context.Context, helperExePath string, tmpDir st
         return fmt.Errorf("gagal membuat folder sementara %s: %w", tmpDir, err)
     }
 
-    tmpFile, err := os.CreateTemp(tmpDir, "lipl-hosts-*.txt")
+    tmpFile, err := os.CreateTemp(tmpDir, "havenamp-hosts-*.txt")
     if err != nil {
         return fmt.Errorf("gagal membuat file daftar domain sementara: %w", err)
     }
@@ -178,7 +178,7 @@ func runHelperElevated(ctx context.Context, helperExePath string, args []string)
                 _ = windows.CloseHandle(res.handle)
             }
         }()
-        return fmt.Errorf("elevasi UAC lipl-hosts melebihi batas waktu: %w", runCtx.Err())
+        return fmt.Errorf("elevasi UAC havenamp-hosts melebihi batas waktu: %w", runCtx.Err())
     }
 }
 
@@ -209,7 +209,7 @@ func launchElevatedProcess(verbPtr, filePtr, paramsPtr, dirPtr *uint16) (windows
         if errors.Is(mapped, ErrUACCancelled) {
             return 0, ErrUACCancelled
         }
-        return 0, fmt.Errorf("ShellExecuteExW gagal menjalankan lipl-hosts: %w", mapped)
+        return 0, fmt.Errorf("ShellExecuteExW gagal menjalankan havenamp-hosts: %w", mapped)
     }
     if sei.hProcess == 0 {
         return 0, errors.New("ShellExecuteExW berhasil tetapi handle proses kosong")
@@ -220,14 +220,14 @@ func launchElevatedProcess(verbPtr, filePtr, paramsPtr, dirPtr *uint16) (windows
 func waitProcessHandle(ctx context.Context, handle windows.Handle) error {
     for {
         if err := ctx.Err(); err != nil {
-            return fmt.Errorf("menunggu proses elevasi lipl-hosts dibatalkan: %w", err)
+            return fmt.Errorf("menunggu proses elevasi havenamp-hosts dibatalkan: %w", err)
         }
 
         sliceMs := waitPollSliceMs
         if deadline, ok := ctx.Deadline(); ok {
             rem := time.Until(deadline)
             if rem <= 0 {
-                return fmt.Errorf("menunggu proses elevasi lipl-hosts melebihi batas waktu: %w", context.DeadlineExceeded)
+                return fmt.Errorf("menunggu proses elevasi havenamp-hosts melebihi batas waktu: %w", context.DeadlineExceeded)
             }
             if remMs := uint32(rem.Milliseconds()); remMs < sliceMs {
                 if remMs == 0 {
@@ -242,19 +242,19 @@ func waitProcessHandle(ctx context.Context, handle windows.Handle) error {
         case windows.WAIT_OBJECT_0:
             var exitCode uint32
             if err := windows.GetExitCodeProcess(handle, &exitCode); err != nil {
-                return fmt.Errorf("gagal membaca exit code lipl-hosts: %w", err)
+                return fmt.Errorf("gagal membaca exit code havenamp-hosts: %w", err)
             }
             if exitCode == uacCancelledCode {
                 return ErrUACCancelled
             }
             if exitCode != 0 {
-                return fmt.Errorf("lipl-hosts gagal dijalankan dengan exit code %d", exitCode)
+                return fmt.Errorf("havenamp-hosts gagal dijalankan dengan exit code %d", exitCode)
             }
             return nil
 
         case uint32(windows.WAIT_TIMEOUT):
             if err := ctx.Err(); err != nil {
-                return fmt.Errorf("menunggu proses elevasi lipl-hosts melebihi batas waktu: %w", err)
+                return fmt.Errorf("menunggu proses elevasi havenamp-hosts melebihi batas waktu: %w", err)
             }
 
         default:

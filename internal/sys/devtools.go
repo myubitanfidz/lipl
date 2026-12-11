@@ -14,10 +14,10 @@ import (
 
 const (
     createNewConsoleFlag uint32 = 0x00000010
-    terminalBannerCmd           = "Write-Host '[lipl] Lingkungan aktif: PHP, MySQL & Composer siap dipakai.' -ForegroundColor Cyan"
+    terminalBannerCmd           = "Write-Host '[HavenAMP] Lingkungan aktif: PHP, MySQL & Composer siap dipakai.' -ForegroundColor Cyan"
 )
 
-// BuildToolEnv menyusun salinan environment proses dengan direktori tool lipl
+// BuildToolEnv menyusun salinan environment proses dengan direktori tool HavenAMP
 // (PHP, MySQL, Composer) didahulukan di PATH tanpa mengubah Registry Windows.
 func BuildToolEnv(baseEnv []string, phpDir, mysqlBinDir, composerDir string) []string {
     seen := make(map[string]struct{})
@@ -83,7 +83,7 @@ func BuildToolEnv(baseEnv []string, phpDir, mysqlBinDir, composerDir string) []s
 }
 
 // ValidateRegisteredProjectPath memvalidasi bahwa projectPath adalah direktori valid
-// dan terdaftar secara eksplisit dalam daftar root proyek lipl.
+// dan terdaftar secara eksplisit dalam daftar root proyek HavenAMP.
 func ValidateRegisteredProjectPath(projectPath string, registeredRoots []string) (string, error) {
     absPath, err := validateExistingDir(projectPath)
     if err != nil {
@@ -106,7 +106,7 @@ func ValidateRegisteredProjectPath(projectPath string, registeredRoots []string)
         }
     }
 
-    return "", fmt.Errorf("path proyek %q tidak terdaftar di registry lipl", absPath)
+    return "", fmt.Errorf("path proyek %q tidak terdaftar di registry HavenAMP", absPath)
 }
 
 // OpenProjectTerminal membuka Windows Terminal atau PowerShell di direktori proyek
@@ -179,7 +179,7 @@ func ResolveVSCodeExecutable(
     return "", errors.New("VS Code tidak ditemukan di PATH maupun folder instalasi standar Windows; pastikan VS Code sudah terpasang.")
 }
 
-// OpenProjectInVSCode membuka folder proyek di VS Code dengan environment tool lipl aktif.
+// OpenProjectInVSCode membuka folder proyek di VS Code dengan environment tool HavenAMP aktif.
 func OpenProjectInVSCode(projectPath, phpDir, mysqlBinDir, composerDir string) error {
     absPath, err := validateExistingDir(projectPath)
     if err != nil {

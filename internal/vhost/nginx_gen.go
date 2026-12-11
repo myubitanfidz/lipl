@@ -13,7 +13,7 @@ const (
     autoConfigSuffix    = ".conf"
     defaultHTTPVHost    = 80
     defaultHTTPSVHost   = 443
-    defaultPHPPoolAlias = "lipl_php_pool"
+    defaultPHPPoolAlias = "havenamp_php_pool"
 )
 
 // NginxGeneratorConfig menentukan lokasi direktori sites-enabled, SSL, Adminer, dan port aktif.
@@ -121,7 +121,7 @@ func (g *NginxGenerator) RenderAdminerConfig() (string, error) {
     adminerRoot := filepath.ToSlash(filepath.Clean(g.cfg.AdminerDir))
     fastCGIParams := filepath.ToSlash(filepath.Join(g.cfg.NginxConfDir, "fastcgi_params"))
 
-    return fmt.Sprintf(`# Dihasilkan otomatis oleh lipl untuk klien database lokal Adminer.
+    return fmt.Sprintf(`# Dihasilkan otomatis oleh HavenAMP untuk klien database lokal Adminer.
 server {
     listen 127.0.0.1:%d;
     server_name %s;
@@ -173,7 +173,7 @@ func (g *NginxGenerator) RenderProjectConfig(project Project) (string, error) {
         return g.renderHTTPSConfig(project, docRoot, tryFilesRule, fastCGIParams)
     }
 
-    return fmt.Sprintf(`# Dihasilkan otomatis oleh lipl. Hapus awalan "auto." pada nama file ini jika ingin mengedit manual.
+    return fmt.Sprintf(`# Dihasilkan otomatis oleh HavenAMP. Hapus awalan "auto." pada nama file ini jika ingin mengedit manual.
 server {
     listen 127.0.0.1:%d;
     server_name %s *.%s;
@@ -221,7 +221,7 @@ func (g *NginxGenerator) renderHTTPSConfig(project Project, docRoot, tryFilesRul
         redirectTarget = fmt.Sprintf("https://$host:%d$request_uri", g.cfg.HTTPSPort)
     }
 
-    return fmt.Sprintf(`# Dihasilkan otomatis oleh lipl (HTTPS aktif). Hapus awalan "auto." jika ingin mengedit manual.
+    return fmt.Sprintf(`# Dihasilkan otomatis oleh HavenAMP (HTTPS aktif). Hapus awalan "auto." jika ingin mengedit manual.
 server {
     listen 127.0.0.1:%d;
     server_name %s *.%s;

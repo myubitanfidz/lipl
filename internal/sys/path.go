@@ -129,7 +129,7 @@ func SyncUserPath(desiredEntries []string, managedRoot string) (bool, error) {
     return true, nil
 }
 
-// RemoveManagedUserPaths menghapus seluruh entri milik lipl di bawah managedRoot dari User PATH.
+// RemoveManagedUserPaths menghapus seluruh entri milik HavenAMP di bawah managedRoot dari User PATH.
 func RemoveManagedUserPaths(managedRoot string) (bool, error) {
     return SyncUserPath(nil, managedRoot)
 }

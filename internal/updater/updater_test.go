@@ -89,13 +89,13 @@ func TestClassifyAssetName(t *testing.T) {
 		kind PackageKind
 		comp ComponentKind
 	}{
-		{"lipl-core-v1.3.0.zip", PackageKindCore, ComponentNone},
-		{"lipl-lite-v1.3.0.zip", PackageKindCore, ComponentNone},
-		{"lipl-full-v1.3.0.zip", PackageKindFull, ComponentNone},
-		{"lipl-nginx-1.28.0.zip", PackageKindComponent, ComponentNginx},
-		{"lipl-php-8.3.10.zip", PackageKindComponent, ComponentPHP},
-		{"lipl-mysql-8.4.0.zip", PackageKindComponent, ComponentMySQL},
-		{"lipl-adminer-5.1.0.zip", PackageKindComponent, ComponentAdminer},
+		{"HavenAMP-core-v1.3.0.zip", PackageKindCore, ComponentNone},
+		{"HavenAMP-lite-v1.3.0.zip", PackageKindCore, ComponentNone},
+		{"HavenAMP-full-v1.3.0.zip", PackageKindFull, ComponentNone},
+		{"HavenAMP-nginx-1.28.0.zip", PackageKindComponent, ComponentNginx},
+		{"HavenAMP-php-8.3.10.zip", PackageKindComponent, ComponentPHP},
+		{"HavenAMP-mysql-8.4.0.zip", PackageKindComponent, ComponentMySQL},
+		{"HavenAMP-adminer-5.1.0.zip", PackageKindComponent, ComponentAdminer},
 	}
 
 	for _, tc := range cases {
@@ -109,7 +109,7 @@ func TestClassifyAssetName(t *testing.T) {
 func TestValidateDownloadURL(t *testing.T) {
 	allowed := DefaultAllowedHosts()
 	validURLs := []string{
-		"https://github.com/myubitanfidz/lipl/releases/download/v1.3.0/lipl-core.zip",
+		"https://github.com/myubitanfidz/HavenAMP/releases/download/v1.3.0/HavenAMP-core.zip",
 		"https://objects.githubusercontent.com/github-production-release-asset/foo.zip",
 		"https://release-assets.githubusercontent.com/github-production-release-asset/bar.zip",
 	}
@@ -120,10 +120,10 @@ func TestValidateDownloadURL(t *testing.T) {
 	}
 
 	invalidURLs := []string{
-		"http://github.com/myubitanfidz/lipl/releases/download/v1.3.0/lipl-core.zip",
-		"https://evil.com/lipl-core.zip",
-		"https://github.com.evil.com/lipl-core.zip",
-		"https://user@github.com/myubitanfidz/lipl/releases/download/v1.3.0/lipl-core.zip",
+		"http://github.com/myubitanfidz/HavenAMP/releases/download/v1.3.0/HavenAMP-core.zip",
+		"https://evil.com/HavenAMP-core.zip",
+		"https://github.com.evil.com/HavenAMP-core.zip",
+		"https://user@github.com/myubitanfidz/HavenAMP/releases/download/v1.3.0/HavenAMP-core.zip",
 	}
 	for _, raw := range invalidURLs {
 		if err := ValidateDownloadURL(raw, allowed, false); err == nil {
@@ -155,19 +155,19 @@ func TestCheckLatest_HTTPTest(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"tag_name":     "v1.10.0",
-			"name":         "lipl v1.10.0",
-			"html_url":     "https://github.com/myubitanfidz/lipl/releases/tag/v1.10.0",
+			"name":         "HavenAMP v1.10.0",
+			"html_url":     "https://github.com/myubitanfidz/HavenAMP/releases/tag/v1.10.0",
 			"body":         "- Perbaikan bug\n- Pembaruan Nginx",
 			"published_at": "2026-12-10T00:00:00Z",
 			"assets": []map[string]any{
 				{
-					"name":                 "lipl-core-v1.10.0.zip",
-					"browser_download_url": srv.URL + "/lipl-core-v1.10.0.zip",
+					"name":                 "HavenAMP-core-v1.10.0.zip",
+					"browser_download_url": srv.URL + "/HavenAMP-core-v1.10.0.zip",
 					"size":                 1024,
 				},
 				{
-					"name":                 "lipl-nginx-1.28.0.zip",
-					"browser_download_url": srv.URL + "/lipl-nginx-1.28.0.zip",
+					"name":                 "HavenAMP-nginx-1.28.0.zip",
+					"browser_download_url": srv.URL + "/HavenAMP-nginx-1.28.0.zip",
 					"size":                 2048,
 				},
 				{
@@ -195,8 +195,8 @@ func TestCheckLatest_HTTPTest(t *testing.T) {
 		t.Fatalf("CheckLatest error: %v", err)
 	}
 
-	if seenUserAgent != "lipl-updater/1.2.0" {
-		t.Fatalf("User-Agent = %q, want %q", seenUserAgent, "lipl-updater/1.2.0")
+	if seenUserAgent != "HavenAMP-updater/1.2.0" {
+		t.Fatalf("User-Agent = %q, want %q", seenUserAgent, "HavenAMP-updater/1.2.0")
 	}
 	if !res.UpdateAvailable {
 		t.Fatal("expected UpdateAvailable = true")
@@ -242,7 +242,7 @@ func TestStageAndValidateZip_Security(t *testing.T) {
 		tmp := t.TempDir()
 		zp := filepath.Join(tmp, "bad-exe.zip")
 		buildTestZip(t, zp, []zipEntrySpec{
-			{name: "lipl.exe", data: bytes.Repeat([]byte("X"), 128)},
+			{name: "HavenAMP.exe", data: bytes.Repeat([]byte("X"), 128)},
 		})
 		if _, err := StageAndValidateZip(zp, filepath.Join(tmp, "work"), nil); err == nil {
 			t.Fatal("expected non-MZ exe to be rejected")
@@ -253,7 +253,7 @@ func TestStageAndValidateZip_Security(t *testing.T) {
 		tmp := t.TempDir()
 		zp := filepath.Join(tmp, "core.zip")
 		buildTestZip(t, zp, []zipEntrySpec{
-			{name: "lipl.exe", data: makeValidPEBytes("CORE")},
+			{name: "HavenAMP.exe", data: makeValidPEBytes("CORE")},
 		})
 		staged, err := StageAndValidateZip(zp, filepath.Join(tmp, "work"), nil)
 		if err != nil {
@@ -294,11 +294,11 @@ func TestApplyRuntimeComponents_ProtectsUserDataAndAdminer(t *testing.T) {
 		t.Fatalf("write old nginx: %v", err)
 	}
 
-	zipPath := filepath.Join(tmp, "lipl-full-v1.3.0.zip")
+	zipPath := filepath.Join(tmp, "HavenAMP-full-v1.3.0.zip")
 	newNginxBytes := makeValidPEBytes("NEW-NGINX")
 	newAdminerBytes := []byte("<?php // Adminer 5.1.0\n")
 	buildTestZip(t, zipPath, []zipEntrySpec{
-		{name: "lipl.exe", data: makeValidPEBytes("CORE")},
+		{name: "HavenAMP.exe", data: makeValidPEBytes("CORE")},
 		{name: "runtime/bin/nginx/nginx.exe", data: newNginxBytes},
 		{name: "runtime/bin/adminer/adminer.php", data: newAdminerBytes},
 		{name: "runtime/data/mysql/ibdata1", data: []byte("OVERWRITTEN")},
@@ -366,7 +366,7 @@ func TestApplyRuntimeComponents_RollbackOnFailure(t *testing.T) {
 		t.Fatalf("write orig nginx: %v", err)
 	}
 
-	zipPath := filepath.Join(tmp, "lipl-nginx-1.28.0.zip")
+	zipPath := filepath.Join(tmp, "HavenAMP-nginx-1.28.0.zip")
 	buildTestZip(t, zipPath, []zipEntrySpec{
 		{name: "nginx.exe", data: makeValidPEBytes("NEW-NGINX")},
 		{name: "conf/mime.types", data: []byte("types { text/html html; }")},
@@ -411,7 +411,7 @@ func TestWriteUpdateHelper_NoCommandInjection(t *testing.T) {
 	trickyDir := filepath.Join(tmp, "dir'$(calc)[test]")
 	workDir := filepath.Join(trickyDir, "work")
 	appDir := filepath.Join(trickyDir, "app")
-	exePath := filepath.Join(appDir, "lipl.exe")
+	exePath := filepath.Join(appDir, "HavenAMP.exe")
 	coreStageDir := filepath.Join(workDir, "core")
 
 	scriptPath, manifestPath, err := WriteUpdateHelper(workDir, appDir, exePath, coreStageDir, 12345)

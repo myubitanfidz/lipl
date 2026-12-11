@@ -27,7 +27,7 @@ func TestWin64TrayStructAlignment(t *testing.T) {
 
 func TestTrayLifecycleStartUpdateAndClose(t *testing.T) {
     tray, err := StartTray(TrayConfig{
-        Tooltip: "lipl - Uji System Tray",
+        Tooltip: "HavenAMP - Uji System Tray",
     })
     if err != nil {
         if strings.Contains(err.Error(), "Shell_NotifyIconW(NIM_ADD)") {
@@ -39,7 +39,7 @@ func TestTrayLifecycleStartUpdateAndClose(t *testing.T) {
         tray.Close()
     })
 
-    if err := tray.UpdateTooltip("lipl - 2 layanan aktif"); err != nil {
+    if err := tray.UpdateTooltip("HavenAMP - 2 layanan aktif"); err != nil {
         t.Fatalf("UpdateTooltip gagal: %v", err)
     }
 

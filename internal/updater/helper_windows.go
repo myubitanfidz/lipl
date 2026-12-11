@@ -74,7 +74,7 @@ if (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {
 
 Start-Sleep -Milliseconds 500
 
-$allowedSet = @("lipl.exe", "lipl-hosts.exe")
+$allowedSet = @("HavenAMP.exe", "havenamp-hosts.exe")
 $backups = @()
 $created = @()
 
@@ -161,7 +161,7 @@ func WriteUpdateHelper(workDir, appDir, exePath, coreStageDir string, targetPID 
 		CoreStageDir: coreStageDir,
 		TempWorkDir:  workDir,
 		TargetPID:    targetPID,
-		AllowedFiles: []string{"lipl.exe", "lipl-hosts.exe"},
+		AllowedFiles: []string{"HavenAMP.exe", "havenamp-hosts.exe"},
 	}
 
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")

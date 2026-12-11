@@ -70,10 +70,54 @@ func TestSyncHostsContentPreservesManualEntries(t *testing.T) {
         t.Fatalf("SyncHostsContent kosong gagal: %v", err)
     }
     if strings.Contains(cleared, HostsBlockStart) || strings.Contains(cleared, "proyek-a.test") {
-        t.Fatalf("blok LIPL seharusnya terhapus saat daftar domain kosong:\n%s", cleared)
+        t.Fatalf("blok HavenAMP seharusnya terhapus saat daftar domain kosong:\n%s", cleared)
     }
     if !strings.Contains(cleared, "192.168.1.50 nas.local") {
         t.Fatalf("entri manual pengguna ikut terhapus:\n%s", cleared)
+    }
+}
+
+func TestSyncHostsContentMigratesLegacyLiplBlocks(t *testing.T) {
+    legacy := strings.Join([]string{
+        "127.0.0.1 localhost",
+        "192.168.1.50 nas.local",
+        "",
+        "# >>> LIPL_MANAGED_START",
+        "127.0.0.1   lama.test",
+        "127.0.0.1   db.test",
+        "# <<< LIPL_MANAGED_END",
+        "",
+        "# Managed by lipl (START)",
+        "127.0.0.1   lama2.test",
+        "# Managed by lipl (END)",
+    }, "\r\n") + "\r\n"
+
+    migrated, err := SyncHostsContent(legacy, []string{"baru.test", "db.test"})
+    if err != nil {
+        t.Fatalf("SyncHostsContent migrasi gagal: %v", err)
+    }
+    for _, legacyToken := range []string{
+        "LIPL_MANAGED_START",
+        "LIPL_MANAGED_END",
+        "Managed by lipl",
+        "lama.test",
+        "lama2.test",
+    } {
+        if strings.Contains(migrated, legacyToken) {
+            t.Fatalf("blok legacy %q seharusnya sudah dibersihkan:\n%s", legacyToken, migrated)
+        }
+    }
+    for _, want := range []string{
+        "127.0.0.1 localhost",
+        "192.168.1.50 nas.local",
+        HostsBlockStart,
+        "127.0.0.1   baru.test",
+        "127.0.0.1   db.test",
+        HostsBlockEnd,
+    } {
+        if !strings.Contains(migrated, want) {
+            t.Fatalf("hasil migrasi hosts tidak memuat %q:\n%s", want, migrated)
+        }
     }
 }
 
@@ -100,8 +144,8 @@ func TestSyncHostsFileHandlesReadOnlyAndHasManagedDomain(t *testing.T) {
     if !HasManagedDomain(hostsPath, "db.test") || !HasManagedDomain(hostsPath, "toko.test") {
         t.Fatalf("HasManagedDomain gagal mendeteksi domain yang baru ditulis")
     }
-    if !fileExists(hostsPath + ".lipl.bak") {
-        t.Fatalf("file cadangan .lipl.bak seharusnya terbentuk")
+    if !fileExists(hostsPath + ".havenamp.bak") {
+        t.Fatalf("file cadangan .havenamp.bak seharusnya terbentuk")
     }
 }
 
@@ -241,7 +285,7 @@ func TestNginxGeneratorSyncHTTPHTTPSAndAdminer(t *testing.T) {
         "app.test.crt",
         "app.test.key",
         "fastcgi_param HTTPS on;",
-        "fastcgi_pass lipl_php_pool;",
+        "fastcgi_pass havenamp_php_pool;",
     } {
         if !strings.Contains(content, expected) {
             t.Fatalf("vhost HTTPS tidak memuat %q:\n%s", expected, content)
@@ -284,7 +328,7 @@ func TestFormatWin32CommandLineQuoting(t *testing.T) {
         "-action",
         "sync",
         "-domains-file",
-        `C:\Program Files\My App\lipl-hosts.txt`,
+        `C:\Program Files\My App\havenamp-hosts.txt`,
         `C:\folder with space\`,
         `hello "world"`,
         `a\"b`,
@@ -292,11 +336,11 @@ func TestFormatWin32CommandLineQuoting(t *testing.T) {
     }
 
     cmdLine := formatWin32CommandLine(args)
-    if !strings.Contains(cmdLine, `"C:\Program Files\My App\lipl-hosts.txt"`) {
+    if !strings.Contains(cmdLine, `"C:\Program Files\My App\havenamp-hosts.txt"`) {
         t.Fatalf("path berspasi tidak ter-quote dengan benar: %s", cmdLine)
     }
 
-    fullCmdLine := "lipl-hosts.exe " + cmdLine
+    fullCmdLine := "havenamp-hosts.exe " + cmdLine
     ptr, err := windows.UTF16PtrFromString(fullCmdLine)
     if err != nil {
         t.Fatalf("UTF16PtrFromString gagal: %v", err)
@@ -389,7 +433,7 @@ func TestWaitProcessHandleExitCodeAndCancel(t *testing.T) {
 }
 
 func TestRunHelperElevatedRespectsCancelledContext(t *testing.T) {
-    dummyExe := filepath.Join(t.TempDir(), "lipl-hosts.exe")
+    dummyExe := filepath.Join(t.TempDir(), "havenamp-hosts.exe")
     if err := os.WriteFile(dummyExe, []byte("stub"), 0o644); err != nil {
         t.Fatalf("gagal membuat dummy exe: %v", err)
     }
@@ -453,7 +497,7 @@ func TestEnsureAdminerLauncherWritesThemeCSS(t *testing.T) {
         }
         indexContent := string(indexRaw)
         for _, token := range []string{
-            "lipl_adminer_theme",
+            "havenamp_adminer_theme",
             "data-theme",
             "ob_start",
             "Cerah",
@@ -473,14 +517,14 @@ func TestEnsureAdminerLauncherWritesThemeCSS(t *testing.T) {
         }
     })
 
-    t.Run("updates_stale_lipl_managed_assets", func(t *testing.T) {
+    t.Run("updates_stale_havenamp_managed_assets", func(t *testing.T) {
         adminerDir := t.TempDir()
         if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte("<?php // stub"), 0o644); err != nil {
             t.Fatalf("gagal membuat stub adminer.php: %v", err)
         }
         indexPath := filepath.Join(adminerDir, "index.php")
         cssPath := filepath.Join(adminerDir, "adminer.css")
-        staleIndex := "<?php\n// LIPL_ADMINER_LAUNCHER\ninclude __DIR__ . '/adminer.php';\n"
+        staleIndex := "<?php\n// HAVENAMP_ADMINER_LAUNCHER\ninclude __DIR__ . '/adminer.php';\n"
         if err := os.WriteFile(indexPath, []byte(staleIndex), 0o644); err != nil {
             t.Fatalf("gagal membuat index.php lama: %v", err)
         }
@@ -494,9 +538,30 @@ func TestEnsureAdminerLauncherWritesThemeCSS(t *testing.T) {
         }
         gotIndex, err := os.ReadFile(indexPath)
         if err != nil || string(gotIndex) != adminerLauncherPHP {
-            t.Fatalf("index.php kelolaan lipl seharusnya diperbarui otomatis")
+            t.Fatalf("index.php kelolaan HavenAMP seharusnya diperbarui otomatis")
         }
         assertValidAdminerCSS(t, cssPath)
+    })
+
+    t.Run("upgrades_legacy_lipl_launcher_assets", func(t *testing.T) {
+        adminerDir := t.TempDir()
+        if err := os.WriteFile(filepath.Join(adminerDir, "adminer.php"), []byte("<?php // stub"), 0o644); err != nil {
+            t.Fatalf("gagal membuat stub adminer.php: %v", err)
+        }
+        indexPath := filepath.Join(adminerDir, "index.php")
+        legacyIndex := "<?php\n// LIPL_ADMINER_LAUNCHER\ninclude __DIR__ . '/adminer.php';\n"
+        if err := os.WriteFile(indexPath, []byte(legacyIndex), 0o644); err != nil {
+            t.Fatalf("gagal membuat index.php legacy: %v", err)
+        }
+
+        ok, err := EnsureAdminerLauncher(adminerDir)
+        if err != nil || !ok {
+            t.Fatalf("EnsureAdminerLauncher gagal upgrade aset legacy: ok=%v err=%v", ok, err)
+        }
+        gotIndex, err := os.ReadFile(indexPath)
+        if err != nil || string(gotIndex) != adminerLauncherPHP {
+            t.Fatalf("index.php legacy LIPL seharusnya otomatis di-upgrade ke HavenAMP")
+        }
     })
 
     t.Run("existing_custom_user_index", func(t *testing.T) {
@@ -557,7 +622,7 @@ func TestRenderAdminerConfigServesStaticAssetsLocally(t *testing.T) {
         "listen 127.0.0.1:8080;",
         "server_name db.test;",
         "location / {\n        try_files $uri $uri/ /index.php?$query_string;",
-        "location ~ \\.php$ {\n        try_files $uri =404;\n        fastcgi_pass lipl_php_pool;",
+        "location ~ \\.php$ {\n        try_files $uri =404;\n        fastcgi_pass havenamp_php_pool;",
     } {
         if !strings.Contains(conf, expected) {
             t.Fatalf("konfigurasi Adminer tidak memuat %q:\n%s", expected, conf)

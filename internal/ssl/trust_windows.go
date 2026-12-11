@@ -34,7 +34,7 @@ func IsRootCATrusted(commonName string) bool {
 }
 
 // TrustCertInWindowsStore memasang sertifikat .crt ke Windows Local Machine Trusted Root Store.
-// Fungsi ini wajib dipanggil dari proses berelevasi Administrator (lipl-hosts.exe).
+// Fungsi ini wajib dipanggil dari proses berelevasi Administrator (havenamp-hosts.exe).
 func TrustCertInWindowsStore(certPath string) error {
     cleaned := filepath.Clean(strings.TrimSpace(certPath))
     if cleaned == "" || !fileExists(cleaned) {

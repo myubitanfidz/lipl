@@ -15,19 +15,19 @@ import (
 
     wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
-    "lipl/internal/composer"
-    "lipl/internal/config"
-    "lipl/internal/core"
-    "lipl/internal/db"
-    "lipl/internal/drivers"
-    "lipl/internal/installer"
-    "lipl/internal/project"
-    "lipl/internal/setup"
-    "lipl/internal/share"
-    "lipl/internal/ssl"
-    "lipl/internal/sys"
-    "lipl/internal/updater"
-    "lipl/internal/vhost"
+    "havenamp/internal/composer"
+    "havenamp/internal/config"
+    "havenamp/internal/core"
+    "havenamp/internal/db"
+    "havenamp/internal/drivers"
+    "havenamp/internal/installer"
+    "havenamp/internal/project"
+    "havenamp/internal/setup"
+    "havenamp/internal/share"
+    "havenamp/internal/ssl"
+    "havenamp/internal/sys"
+    "havenamp/internal/updater"
+    "havenamp/internal/vhost"
 )
 
 // ProjectSyncResult dikembalikan setiap kali daftar proyek berubah agar UI tahu
@@ -337,7 +337,7 @@ func (a *App) GetSSLStatus() (ssl.Status, error) {
 }
 
 // TrustLocalRootCA mencetak Root CA lokal bila belum ada, lalu memasangnya
-// ke Windows Trusted Root Store melalui dialog UAC lipl-hosts.exe.
+// ke Windows Trusted Root Store melalui dialog UAC havenamp-hosts.exe.
 func (a *App) TrustLocalRootCA() (ssl.Status, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
@@ -358,7 +358,7 @@ func (a *App) TrustLocalRootCA() (ssl.Status, error) {
     }
     helperPath := findHostsHelperPath(binDir)
     if helperPath == "" {
-        return ssl.Status{}, errors.New("lipl-hosts.exe tidak ditemukan; bangun ulang dengan build.ps1")
+        return ssl.Status{}, errors.New("havenamp-hosts.exe tidak ditemukan; bangun ulang dengan build.ps1")
     }
 
     ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -818,7 +818,7 @@ func (a *App) OpenAdminer() (ActionResult, error) {
 
     if needHostsSync {
         if helperPath == "" {
-            warnings = append(warnings, "lipl-hosts.exe tidak ditemukan; tambahkan 127.0.0.1 db.test secara manual atau bangun ulang helper")
+            warnings = append(warnings, "havenamp-hosts.exe tidak ditemukan; tambahkan 127.0.0.1 db.test secara manual atau bangun ulang helper")
         } else {
             if runHosts == nil {
                 runHosts = vhost.RunHostsHelperElevated
@@ -1338,7 +1338,7 @@ func syncVHostsAndHosts(
 
     helperPath := findHostsHelperPath(paths.BinDir)
     if helperPath == "" {
-        warnings = append(warnings, "lipl-hosts.exe belum tersedia; vhost Nginx tersimpan namun file hosts belum diperbarui")
+        warnings = append(warnings, "havenamp-hosts.exe belum tersedia; vhost Nginx tersimpan namun file hosts belum diperbarui")
     } else {
         if runHosts == nil {
             runHosts = vhost.RunHostsHelperElevated
@@ -1384,12 +1384,12 @@ func openURL(ctx context.Context, url string) error {
     return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
 
-// GetAppVersion mengembalikan versi aplikasi lipl yang tersemat saat build.
+// GetAppVersion mengembalikan versi aplikasi HavenAMP yang tersemat saat build.
 func (a *App) GetAppVersion() string {
     return config.AppVersion
 }
 
-// CheckForUpdates memeriksa ketersediaan rilis terbaru lipl dari GitHub Releases.
+// CheckForUpdates memeriksa ketersediaan rilis terbaru HavenAMP dari GitHub Releases.
 func (a *App) CheckForUpdates() (updater.UpdateCheckResult, error) {
     a.stateMu.RLock()
     baseCtx := a.ctx
@@ -1704,7 +1704,7 @@ func (a *App) OpenProjectTerminal(projectPath string) error {
     return sys.OpenProjectTerminal(validPath, phpDir, mysqlBinDir, composerDir)
 }
 
-// OpenProjectInVSCode membuka folder proyek terdaftar di VS Code dengan PATH lipl disuntikkan.
+// OpenProjectInVSCode membuka folder proyek terdaftar di VS Code dengan PATH HavenAMP disuntikkan.
 func (a *App) OpenProjectInVSCode(projectPath string) error {
     roots, err := a.registeredProjectRoots()
     if err != nil {
@@ -1787,6 +1787,7 @@ func (a *App) GetPortConflicts() ([]core.PortConflictInfo, error) {
         return nil, err
     }
     cfg := a.cfg
+    paths := a.paths
     php := a.php
     nginx := a.nginx
     mysql := a.mysql
@@ -1806,13 +1807,14 @@ func (a *App) GetPortConflicts() ([]core.PortConflictInfo, error) {
     if php != nil {
         phpPorts = php.WorkerPorts()
     }
-    return core.DetectPortConflicts(
+    return core.DetectPortConflictsWithRuntime(
         cfg.Ports.HTTP,
         cfg.Ports.HTTPS,
         cfg.Ports.MySQL,
         checkHTTPS,
         phpPorts,
-        a.ownServicePIDs(nginx, mysql),
+        a.ownServicePIDs(nginx, php, mysql),
+        core.DefaultRuntimeBinDirs(paths.BinDir),
         nil,
     )
 }
@@ -1841,12 +1843,13 @@ func (a *App) SwitchToSafePorts() (SettingsResult, error) {
     if prevPHP != nil {
         phpPorts = prevPHP.WorkerPorts()
     }
-    plan, err := core.ResolveSafePorts(
+    plan, err := core.ResolveSafePortsWithRuntime(
         prevCfg.Ports.HTTP,
         prevCfg.Ports.HTTPS,
         prevCfg.Ports.MySQL,
         phpPorts,
-        a.ownServicePIDs(prevNginx, prevMySQL),
+        a.ownServicePIDs(prevNginx, prevPHP, prevMySQL),
+        core.DefaultRuntimeBinDirs(paths.BinDir),
         nil,
     )
     if err != nil {
@@ -1942,7 +1945,7 @@ func (a *App) SwitchToSafePorts() (SettingsResult, error) {
     }, nil
 }
 
-// IsRootCATrusted mengembalikan status apakah Root CA lipl sudah dipercaya oleh store Windows.
+// IsRootCATrusted mengembalikan status apakah Root CA HavenAMP sudah dipercaya oleh store Windows.
 func (a *App) IsRootCATrusted() bool {
     a.stateMu.RLock()
     if a.initErr != nil || a.sslMgr == nil {

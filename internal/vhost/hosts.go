@@ -15,8 +15,8 @@ const (
     // DefaultWindowsHostsPath adalah lokasi baku file hosts pada sistem operasi Windows.
     DefaultWindowsHostsPath = `C:\Windows\System32\drivers\etc\hosts`
 
-    HostsBlockStart = "# >>> LIPL_MANAGED_START"
-    HostsBlockEnd   = "# <<< LIPL_MANAGED_END"
+    HostsBlockStart = "# Managed by HavenAMP (START)"
+    HostsBlockEnd   = "# Managed by HavenAMP (END)"
 
     defaultDomainSuffix = ".test"
     maxDomainLength     = 253
@@ -126,7 +126,7 @@ func SyncHostsContent(existing string, domains []string) (string, error) {
     }
 
     normalized := strings.ReplaceAll(existing, "\r\n", "\n")
-    lines := strings.Split(normalized, "\n")
+    lines := stripLegacyHostsBlocks(strings.Split(normalized, "\n"))
 
     startIdx := -1
     endIdx := -1
@@ -143,7 +143,7 @@ func SyncHostsContent(existing string, domains []string) (string, error) {
     }
 
     if (startIdx == -1 && endIdx != -1) || (startIdx != -1 && endIdx == -1) || (startIdx != -1 && endIdx < startIdx) {
-        return "", errors.New("penanda blok LIPL pada file hosts tidak berpasangan; periksa file hosts secara manual")
+        return "", errors.New("penanda blok HavenAMP pada file hosts tidak berpasangan; periksa file hosts secara manual")
     }
 
     var managedLines []string
@@ -183,7 +183,7 @@ func SyncHostsContent(existing string, domains []string) (string, error) {
     return result, nil
 }
 
-// SyncHostsFile membaca file hosts, membuat cadangan singkat (.lipl.bak),
+// SyncHostsFile membaca file hosts, membuat cadangan singkat (.havenamp.bak),
 // melepas atribut read-only bila perlu, lalu menulis ulang dengan mekanisme retry.
 func SyncHostsFile(hostsPath string, domains []string) error {
     if strings.TrimSpace(hostsPath) == "" {
@@ -206,7 +206,7 @@ func SyncHostsFile(hostsPath string, domains []string) error {
     }
 
     if len(raw) > 0 {
-        backupPath := hostsPath + ".lipl.bak"
+        backupPath := hostsPath + ".havenamp.bak"
         _ = os.WriteFile(backupPath, raw, 0o644)
     }
 
@@ -244,4 +244,42 @@ func sanitizeDomainList(domains []string) ([]string, error) {
 
     sort.Strings(result)
     return result, nil
+}
+
+func isLegacyHostsStart(trimmed string) bool {
+    if trimmed == "# >>> LIPL_MANAGED_START" {
+        return true
+    }
+    lower := strings.ToLower(trimmed)
+    return strings.HasPrefix(lower, "# managed by lipl") && strings.Contains(lower, "start")
+}
+
+func isLegacyHostsEnd(trimmed string) bool {
+    if trimmed == "# <<< LIPL_MANAGED_END" {
+        return true
+    }
+    lower := strings.ToLower(trimmed)
+    return strings.HasPrefix(lower, "# managed by lipl") && strings.Contains(lower, "end")
+}
+
+func stripLegacyHostsBlocks(lines []string) []string {
+    out := make([]string, 0, len(lines))
+    for i := 0; i < len(lines); i++ {
+        trimmed := strings.TrimSpace(lines[i])
+        if isLegacyHostsStart(trimmed) {
+            end := -1
+            for j := i + 1; j < len(lines); j++ {
+                if isLegacyHostsEnd(strings.TrimSpace(lines[j])) {
+                    end = j
+                    break
+                }
+            }
+            if end != -1 {
+                i = end
+                continue
+            }
+        }
+        out = append(out, lines[i])
+    }
+    return out
 }

@@ -10,7 +10,7 @@ import (
     "strconv"
     "time"
 
-    "lipl/internal/core"
+    "havenamp/internal/core"
 )
 
 const (
@@ -170,15 +170,24 @@ func (d *MySQLDriver) Start() error {
         return fmt.Errorf("gagal memeriksa port MySQL %d: %w", d.cfg.Port, err)
     }
     if portStatus.InUse {
-        return &core.PortConflictError{
-            Info: core.PortConflictInfo{
-                ServiceID:   mysqlProcessID,
-                ServiceName: "MySQL",
-                Port:        portStatus.Port,
-                PID:         portStatus.PID,
-                ProcessName: portStatus.ProcessName,
-                Message:     fmt.Sprintf("port MySQL %d sedang dipakai oleh %s (PID %d)", portStatus.Port, portStatus.ProcessName, portStatus.PID),
-            },
+        if reclaimed, recErr := core.ReclaimOrphanPort(portStatus, core.DefaultRuntimeBinDirs(d.cfg.Paths.BinDir)); recErr == nil && reclaimed {
+            _ = waitForPortState(d.cfg.Port, false, 3*time.Second, nil)
+            portStatus, err = core.InspectPort(d.cfg.Port)
+            if err != nil {
+                return fmt.Errorf("gagal memeriksa ulang port MySQL %d: %w", d.cfg.Port, err)
+            }
+        }
+        if portStatus.InUse {
+            return &core.PortConflictError{
+                Info: core.PortConflictInfo{
+                    ServiceID:   mysqlProcessID,
+                    ServiceName: "MySQL",
+                    Port:        portStatus.Port,
+                    PID:         portStatus.PID,
+                    ProcessName: portStatus.ProcessName,
+                    Message:     fmt.Sprintf("port MySQL %d sedang dipakai oleh %s (PID %d)", portStatus.Port, portStatus.ProcessName, portStatus.PID),
+                },
+            }
         }
     }
 

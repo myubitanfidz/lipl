@@ -16,15 +16,15 @@ import (
 
     wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
-    "lipl/internal/config"
-    "lipl/internal/core"
-    "lipl/internal/db"
-    "lipl/internal/drivers"
-    "lipl/internal/setup"
-    "lipl/internal/share"
-    "lipl/internal/ssl"
-    "lipl/internal/sys"
-    "lipl/internal/vhost"
+    "havenamp/internal/config"
+    "havenamp/internal/core"
+    "havenamp/internal/db"
+    "havenamp/internal/drivers"
+    "havenamp/internal/setup"
+    "havenamp/internal/share"
+    "havenamp/internal/ssl"
+    "havenamp/internal/sys"
+    "havenamp/internal/vhost"
 )
 
 const serviceStopTimeout = 6 * time.Second
@@ -117,7 +117,7 @@ func (a *App) startup(ctx context.Context) {
         if len(droppedPaths) == 0 {
             return
         }
-        wailsRuntime.EventsEmit(ctx, "lipl:file-drop", droppedPaths)
+        wailsRuntime.EventsEmit(ctx, "havenamp:file-drop", droppedPaths)
     })
 }
 
@@ -131,7 +131,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
     a.stateMu.RUnlock()
 
     if shouldHide {
-        wailsRuntime.EventsEmit(ctx, "lipl:window-visibility", map[string]bool{"visible": false})
+        wailsRuntime.EventsEmit(ctx, "havenamp:window-visibility", map[string]bool{"visible": false})
         wailsRuntime.WindowHide(ctx)
         return true
     }
@@ -155,7 +155,7 @@ func (a *App) shutdown(ctx context.Context) {
     _, _ = a.StopAllServices()
 }
 
-// ShowWindow memunculkan kembali jendela utama lipl dari System Tray atau kondisi minimize.
+// ShowWindow memunculkan kembali jendela utama HavenAMP dari System Tray atau kondisi minimize.
 func (a *App) ShowWindow() {
     a.stateMu.RLock()
     ctx := a.ctx
@@ -166,7 +166,7 @@ func (a *App) ShowWindow() {
     }
     wailsRuntime.WindowUnminimise(ctx)
     wailsRuntime.WindowShow(ctx)
-    wailsRuntime.EventsEmit(ctx, "lipl:window-visibility", map[string]bool{"visible": true})
+    wailsRuntime.EventsEmit(ctx, "havenamp:window-visibility", map[string]bool{"visible": true})
 }
 
 // QuitApp mengakhiri aplikasi sepenuhnya (melewati MinimizeToTray) dan memicu shutdown layanan.
@@ -325,7 +325,7 @@ func (a *App) startSystemTray() {
     a.stateMu.RUnlock()
 
     tray, err := sys.StartTray(sys.TrayConfig{
-        Tooltip:      "lipl - Lingkungan Pengembangan Lokal",
+        Tooltip:      "HavenAMP - Lingkungan Pengembangan Lokal",
         IconPath:     findTrayIconPath(rootDir),
         OnShowWindow: a.ShowWindow,
         OnStartAll: func() {
@@ -375,7 +375,7 @@ func (a *App) emitStateNotice(tone string, message string) {
     if ctx == nil {
         return
     }
-    wailsRuntime.EventsEmit(ctx, "lipl:state-changed", map[string]string{
+    wailsRuntime.EventsEmit(ctx, "havenamp:state-changed", map[string]string{
         "tone":    tone,
         "message": message,
     })
@@ -400,9 +400,9 @@ func (a *App) refreshTrayTooltip() {
         }
     }
 
-    tip := "lipl - Semua layanan berhenti"
+    tip := "HavenAMP - Semua layanan berhenti"
     if running > 0 {
-        tip = fmt.Sprintf("lipl - %d dari 3 layanan aktif", running)
+        tip = fmt.Sprintf("HavenAMP - %d dari 3 layanan aktif", running)
     }
     _ = tray.UpdateTooltip(tip)
 }
@@ -770,11 +770,11 @@ func (a *App) cachedHostsHelperPath(binDir string) string {
 func findHostsHelperPath(binDir string) string {
     candidates := make([]string, 0, 3)
     if exePath, err := os.Executable(); err == nil {
-        candidates = append(candidates, filepath.Join(filepath.Dir(exePath), "lipl-hosts.exe"))
+        candidates = append(candidates, filepath.Join(filepath.Dir(exePath), "havenamp-hosts.exe"))
     }
-    candidates = append(candidates, filepath.Join(binDir, "lipl-hosts.exe"))
+    candidates = append(candidates, filepath.Join(binDir, "havenamp-hosts.exe"))
     if cwd, err := os.Getwd(); err == nil {
-        candidates = append(candidates, filepath.Join(cwd, "build", "bin", "lipl-hosts.exe"))
+        candidates = append(candidates, filepath.Join(cwd, "build", "bin", "havenamp-hosts.exe"))
     }
 
     for _, candidate := range candidates {
@@ -826,10 +826,17 @@ func sumProcessWorkingSetMB(running bool, pids []int) float64 {
     return math.Round(total*10) / 10
 }
 
-func (a *App) ownServicePIDs(nginx *drivers.NginxDriver, mysql *drivers.MySQLDriver) map[int]bool {
+func (a *App) ownServicePIDs(nginx *drivers.NginxDriver, php *drivers.PHPDriver, mysql *drivers.MySQLDriver) map[int]bool {
     pids := make(map[int]bool)
     if nginx != nil {
         for _, pid := range nginx.Status().PIDs {
+            if pid > 0 {
+                pids[pid] = true
+            }
+        }
+    }
+    if php != nil {
+        for _, pid := range php.Status().PIDs {
             if pid > 0 {
                 pids[pid] = true
             }
@@ -856,6 +863,7 @@ func (a *App) emitPortConflictIfAny(err error) {
     a.stateMu.RLock()
     ctx := a.ctx
     cfg := a.cfg
+    paths := a.paths
     php := a.php
     nginx := a.nginx
     mysql := a.mysql
@@ -870,13 +878,14 @@ func (a *App) emitPortConflictIfAny(err error) {
         if php != nil {
             phpPorts = php.WorkerPorts()
         }
-        if conflicts, detErr := core.DetectPortConflicts(
+        if conflicts, detErr := core.DetectPortConflictsWithRuntime(
             cfg.Ports.HTTP,
             cfg.Ports.HTTPS,
             cfg.Ports.MySQL,
             false,
             phpPorts,
-            a.ownServicePIDs(nginx, mysql),
+            a.ownServicePIDs(nginx, php, mysql),
+            core.DefaultRuntimeBinDirs(paths.BinDir),
             nil,
         ); detErr == nil {
             for _, c := range conflicts {
@@ -887,7 +896,7 @@ func (a *App) emitPortConflictIfAny(err error) {
             }
         }
     }
-    wailsRuntime.EventsEmit(ctx, "lipl:port-conflict", info)
+    wailsRuntime.EventsEmit(ctx, "havenamp:port-conflict", []core.PortConflictInfo{info})
 }
 
 func (a *App) warmBinaryVersionsAsync(paths drivers.RuntimePaths, nginx, mysql bool) {

@@ -17,8 +17,8 @@ import (
 
     "golang.org/x/sys/windows"
 
-    "lipl/internal/ssl"
-    "lipl/internal/vhost"
+    "havenamp/internal/ssl"
+    "havenamp/internal/vhost"
 )
 
 const (
@@ -40,7 +40,7 @@ func main() {
     flag.Parse()
 
     if err := run(*action, *domainsFile, *hostsFile, *certFile, *caName, *skipFlush); err != nil {
-        fmt.Fprintf(os.Stderr, "lipl-hosts error: %v\n", err)
+        fmt.Fprintf(os.Stderr, "havenamp-hosts error: %v\n", err)
         os.Exit(1)
     }
 }

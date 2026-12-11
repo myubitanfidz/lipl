@@ -12,7 +12,7 @@ import (
     "testing"
     "time"
 
-    "lipl/internal/core"
+    "havenamp/internal/core"
 )
 
 // Pastikan seluruh driver memenuhi kontrak ServiceDriver saat kompilasi.

@@ -7,10 +7,10 @@ import (
     "path/filepath"
     "testing"
 
-    "lipl/internal/config"
-    "lipl/internal/core"
-    "lipl/internal/drivers"
-    "lipl/internal/ssl"
+    "havenamp/internal/config"
+    "havenamp/internal/core"
+    "havenamp/internal/drivers"
+    "havenamp/internal/ssl"
 )
 
 func TestRunHealthCheckReportsInstalledRuntimeAndDiskSize(t *testing.T) {
@@ -63,7 +63,7 @@ func TestRunHealthCheckReportsInstalledRuntimeAndDiskSize(t *testing.T) {
     report := RunHealthCheck(HealthCheckInput{
         RuntimeRoot:    runtimeRoot,
         Config:         cfg,
-        HelperPath:     filepath.Join(runtimeRoot, "lipl-hosts.exe"),
+        HelperPath:     filepath.Join(runtimeRoot, "havenamp-hosts.exe"),
         Nginx:          nginxDrv,
         PHP:            phpDrv,
         MySQL:          mysqlDrv,

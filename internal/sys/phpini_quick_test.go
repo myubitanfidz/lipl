@@ -50,9 +50,9 @@ func TestUpdatePHPQuickConfigPreservesCommentsAndSyncsPostMaxSize(t *testing.T) 
         "upload_max_filesize = 16M ; baris aktif terakhir",
         "; post_max_size = 8M ; komentar inline post",
         "memory_limit = 128M",
-        "; >>> LIPL_CUSTOM_BLOCK",
+        "; >>> HAVENAMP_CUSTOM_BLOCK",
         "opcache.enable=1",
-        "; <<< LIPL_CUSTOM_BLOCK",
+        "; <<< HAVENAMP_CUSTOM_BLOCK",
     }, "\r\n") + "\r\n"
 
     if err := os.WriteFile(iniPath, []byte(initial), 0o644); err != nil {
@@ -89,9 +89,9 @@ func TestUpdatePHPQuickConfigPreservesCommentsAndSyncsPostMaxSize(t *testing.T) 
         "post_max_size = 256M ; komentar inline post",
         "memory_limit = 1G",
         "display_errors = On",
-        "; >>> LIPL_CUSTOM_BLOCK",
+        "; >>> HAVENAMP_CUSTOM_BLOCK",
         "opcache.enable=1",
-        "; <<< LIPL_CUSTOM_BLOCK",
+        "; <<< HAVENAMP_CUSTOM_BLOCK",
     } {
         if !strings.Contains(text, want) {
             t.Fatalf("php.ini hasil tidak memuat %q:\n%s", want, text)

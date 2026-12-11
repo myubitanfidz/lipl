@@ -181,12 +181,12 @@ type Tray struct {
 // hingga ikon terpasang di taskbar Windows sebelum kembali.
 func StartTray(cfg TrayConfig) (*Tray, error) {
     if cfg.Tooltip == "" {
-        cfg.Tooltip = "lipl - Lingkungan Pengembangan Lokal"
+        cfg.Tooltip = "HavenAMP - Lingkungan Pengembangan Lokal"
     }
 
     tray := &Tray{
         cfg:       cfg,
-        className: fmt.Sprintf("LiplTrayWindow_%d", trayClassCounter.Add(1)),
+        className: fmt.Sprintf("HavenAMPTrayWindow_%d", trayClassCounter.Add(1)),
         done:      make(chan struct{}),
     }
 
@@ -274,7 +274,7 @@ func (t *Tray) runMessageLoop(readyCh chan<- error) {
         _, _, _ = procUnregisterClass.Call(uintptr(unsafe.Pointer(classNamePtr)), uintptr(t.hInstance))
     }()
 
-    titlePtr, _ := syscall.UTF16PtrFromString("lipl tray host")
+    titlePtr, _ := syscall.UTF16PtrFromString("HavenAMP tray host")
     hwndRaw, _, createErr := procCreateWindowEx.Call(
         0,
         uintptr(unsafe.Pointer(classNamePtr)),
@@ -386,7 +386,7 @@ func (t *Tray) showContextMenu(hwnd syscall.Handle) {
         _, _, _ = procDestroyMenu.Call(menuRaw)
     }()
 
-    appendMenuItem(menuRaw, menuIDShowWindow, "Buka Jendela lipl")
+    appendMenuItem(menuRaw, menuIDShowWindow, "Buka Jendela HavenAMP")
     appendMenuSeparator(menuRaw)
     appendMenuItem(menuRaw, menuIDStartAll, "Start All (Nginx, PHP, MySQL)")
     appendMenuItem(menuRaw, menuIDStopAll, "Stop All")

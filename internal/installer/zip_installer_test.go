@@ -43,7 +43,7 @@ func TestInstallPHPZipTrimsBloatAndPreservesPHPIni(t *testing.T) {
     if err := os.MkdirAll(existingTarget, 0o755); err != nil {
         t.Fatalf("gagal menyiapkan target lama: %v", err)
     }
-    if err := os.WriteFile(filepath.Join(existingTarget, "php.ini"), []byte("; CUSTOM_LIPL_INI\n"), 0o644); err != nil {
+    if err := os.WriteFile(filepath.Join(existingTarget, "php.ini"), []byte("; CUSTOM_HAVENAMP_INI\n"), 0o644); err != nil {
         t.Fatalf("gagal menulis php.ini lama: %v", err)
     }
 
@@ -87,7 +87,7 @@ func TestInstallPHPZipTrimsBloatAndPreservesPHPIni(t *testing.T) {
     }
 
     iniRaw, err := os.ReadFile(filepath.Join(res.TargetDir, "php.ini"))
-    if err != nil || string(iniRaw) != "; CUSTOM_LIPL_INI\n" {
+    if err != nil || string(iniRaw) != "; CUSTOM_HAVENAMP_INI\n" {
         t.Fatalf("php.ini lama seharusnya dipertahankan saat pembaruan versi sama: %q (%v)", string(iniRaw), err)
     }
 }

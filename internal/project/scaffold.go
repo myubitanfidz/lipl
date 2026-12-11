@@ -15,9 +15,9 @@ import (
 	"strings"
 	"syscall"
 
-	"lipl/internal/composer"
-	"lipl/internal/sys"
-	"lipl/internal/vhost"
+	"havenamp/internal/composer"
+	"havenamp/internal/sys"
+	"havenamp/internal/vhost"
 )
 
 const (

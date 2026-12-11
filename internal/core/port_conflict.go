@@ -5,13 +5,27 @@ package core
 import (
     "errors"
     "fmt"
+    "path/filepath"
+    "strings"
+    "time"
+    "unsafe"
+
+    "golang.org/x/sys/windows"
 )
+
+const orphanReleaseWaitTimeout = 2 * time.Second
 
 var (
     defaultHTTPCandidates  = []int{8080, 8081, 8000, 8888, 8088}
     defaultHTTPSCandidates = []int{8443, 8444, 9443, 8445}
     defaultMySQLCandidates = []int{3307, 3308, 3309, 3310}
     defaultPHPCandidates   = []int{9000, 9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008, 9009}
+
+    managedOrphanExecutables = map[string]bool{
+        "nginx.exe":   true,
+        "mysqld.exe":  true,
+        "php-cgi.exe": true,
+    }
 )
 
 // PortConflictInfo merangkum detail bentrok port beserta saran port pengganti.
@@ -75,8 +89,261 @@ func FindNextAvailablePort(candidates []int, fallbackStart int, reserved map[int
     return 0, errors.New("tidak ada port TCP bebas yang tersedia")
 }
 
+// LookupProcessExecutablePath mengembalikan path executable penuh untuk sebuah PID
+// menggunakan API Win32 QueryFullProcessImageNameW tanpa memanggil shell/PowerShell.
+func LookupProcessExecutablePath(pid int) (string, error) {
+    if pid < minKillablePID {
+        return "", nil
+    }
+
+    handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+    if err != nil {
+        return "", err
+    }
+    defer func() {
+        _ = windows.CloseHandle(handle)
+    }()
+
+    for bufLen := 1024; bufLen <= 32768; bufLen *= 2 {
+        buf := make([]uint16, bufLen)
+        size := uint32(len(buf))
+        err = windows.QueryFullProcessImageName(handle, 0, &buf[0], &size)
+        if err == nil {
+            return normalizeWindowsPath(windows.UTF16ToString(buf[:size])), nil
+        }
+        if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+            return "", err
+        }
+    }
+
+    return "", fmt.Errorf("path executable PID %d melebihi batas buffer", pid)
+}
+
+func normalizeWindowsPath(p string) string {
+    trimmed := strings.TrimSpace(p)
+    if trimmed == "" {
+        return ""
+    }
+    if strings.HasPrefix(trimmed, `\\?\`) {
+        rest := trimmed[len(`\\?\`):]
+        if len(rest) >= 4 && strings.EqualFold(rest[:4], `UNC\`) {
+            trimmed = `\\` + rest[4:]
+        } else {
+            trimmed = rest
+        }
+    }
+    return filepath.Clean(trimmed)
+}
+
+func isValidRuntimeBinDir(dir string) bool {
+    cleaned := normalizeWindowsPath(dir)
+    if cleaned == "" || !filepath.IsAbs(cleaned) {
+        return false
+    }
+    return strings.HasSuffix(strings.ToLower(cleaned), `\runtime\bin`)
+}
+
+// DefaultRuntimeBinDirs mengembalikan daftar direktori runtime\bin yang tervalidasi
+// dan terdeduplikasi untuk membedakan proses orphan milik HavenAMP/legacy lipl dari proses luar.
+func DefaultRuntimeBinDirs(currentRuntimeBinDir string) []string {
+    seen := make(map[string]struct{}, 4)
+    dirs := make([]string, 0, 4)
+    addDir := func(raw string) {
+        cleaned := normalizeWindowsPath(raw)
+        if !isValidRuntimeBinDir(cleaned) {
+            return
+        }
+        key := strings.ToLower(cleaned)
+        if _, exists := seen[key]; exists {
+            return
+        }
+        seen[key] = struct{}{}
+        dirs = append(dirs, cleaned)
+    }
+
+    addDir(currentRuntimeBinDir)
+    cleanedCurrent := normalizeWindowsPath(currentRuntimeBinDir)
+    const havenAMPSuffix = `\havenamp\runtime\bin`
+    if isValidRuntimeBinDir(cleanedCurrent) && strings.HasSuffix(strings.ToLower(cleanedCurrent), havenAMPSuffix) {
+        prefix := cleanedCurrent[:len(cleanedCurrent)-len(havenAMPSuffix)]
+        addDir(prefix + `\lipl\runtime\bin`)
+    }
+    addDir(`C:\HavenAMP\runtime\bin`)
+    addDir(`C:\lipl\runtime\bin`)
+
+    return dirs
+}
+
+func filterValidRuntimeBinDirs(runtimeBinDirs []string) []string {
+    valid := make([]string, 0, len(runtimeBinDirs))
+    seen := make(map[string]struct{}, len(runtimeBinDirs))
+    for _, dir := range runtimeBinDirs {
+        cleaned := normalizeWindowsPath(dir)
+        if !isValidRuntimeBinDir(cleaned) {
+            continue
+        }
+        key := strings.ToLower(cleaned)
+        if _, exists := seen[key]; exists {
+            continue
+        }
+        seen[key] = struct{}{}
+        valid = append(valid, cleaned)
+    }
+    return valid
+}
+
+func isPathWithinRuntimeBinDirs(cleanExe string, validDirs []string) bool {
+    if cleanExe == "" || !filepath.IsAbs(cleanExe) {
+        return false
+    }
+    if !managedOrphanExecutables[strings.ToLower(filepath.Base(cleanExe))] {
+        return false
+    }
+
+    lowerExe := strings.ToLower(cleanExe)
+    for _, cleanDir := range validDirs {
+        prefix := strings.TrimRight(cleanDir, `\/`) + `\`
+        if !strings.HasPrefix(lowerExe, strings.ToLower(prefix)) {
+            continue
+        }
+        rel, err := filepath.Rel(cleanDir, cleanExe)
+        if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+            continue
+        }
+        return true
+    }
+    return false
+}
+
+// IsOwnRuntimeBinaryPath memastikan executable berada di dalam salah satu runtimeBinDirs yang sah,
+// termasuk setelah resolusi symlink/directory junction, dan termasuk dalam allowlist biner terkelola.
+func IsOwnRuntimeBinaryPath(exePath string, runtimeBinDirs []string) bool {
+    validDirs := filterValidRuntimeBinDirs(runtimeBinDirs)
+    if len(validDirs) == 0 {
+        return false
+    }
+
+    cleanExe := normalizeWindowsPath(exePath)
+    if !isPathWithinRuntimeBinDirs(cleanExe, validDirs) {
+        return false
+    }
+
+    if resolved, err := filepath.EvalSymlinks(cleanExe); err == nil {
+        cleanResolved := normalizeWindowsPath(resolved)
+        if !strings.EqualFold(cleanResolved, cleanExe) {
+            if !isPathWithinRuntimeBinDirs(cleanResolved, validDirs) {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+// ExpandOwnPIDsWithChildren memperluas himpunan PID milik aplikasi dengan seluruh
+// proses turunan aktif (misalnya worker Nginx) menggunakan snapshot proses Win32.
+func ExpandOwnPIDsWithChildren(ownPIDs map[int]bool) map[int]bool {
+    expanded := make(map[int]bool, len(ownPIDs))
+    queue := make([]int, 0, len(ownPIDs))
+    for pid, owned := range ownPIDs {
+        if owned && pid > 0 {
+            expanded[pid] = true
+            queue = append(queue, pid)
+        }
+    }
+    if len(queue) == 0 {
+        return expanded
+    }
+
+    snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+    if err != nil {
+        return expanded
+    }
+    defer func() {
+        _ = windows.CloseHandle(snap)
+    }()
+
+    var entry windows.ProcessEntry32
+    entry.Size = uint32(unsafe.Sizeof(entry))
+    if err := windows.Process32First(snap, &entry); err != nil {
+        return expanded
+    }
+
+    childrenByParent := make(map[int][]int, 128)
+    for {
+        pid := int(entry.ProcessID)
+        ppid := int(entry.ParentProcessID)
+        if pid > 0 && ppid > 0 && pid != ppid {
+            childrenByParent[ppid] = append(childrenByParent[ppid], pid)
+        }
+        if err := windows.Process32Next(snap, &entry); err != nil {
+            break
+        }
+    }
+
+    for len(queue) > 0 {
+        parent := queue[0]
+        queue = queue[1:]
+        for _, child := range childrenByParent[parent] {
+            if !expanded[child] {
+                expanded[child] = true
+                queue = append(queue, child)
+            }
+        }
+    }
+
+    return expanded
+}
+
+// ReclaimOrphanPort menghentikan proses orphan milik runtime HavenAMP/legacy lipl secara aman
+// apabila executable terverifikasi berada di dalam runtimeBinDirs.
+func ReclaimOrphanPort(st PortStatus, runtimeBinDirs []string) (bool, error) {
+    return reclaimOrphanPortWithHooks(st, runtimeBinDirs, LookupProcessExecutablePath, KillProcessTree)
+}
+
+func reclaimOrphanPortWithHooks(
+    st PortStatus,
+    runtimeBinDirs []string,
+    lookupExe func(int) (string, error),
+    killPID func(int) error,
+) (bool, error) {
+    if !st.InUse || st.PID < minKillablePID {
+        return false, nil
+    }
+    if lookupExe == nil {
+        lookupExe = LookupProcessExecutablePath
+    }
+    if killPID == nil {
+        killPID = KillProcessTree
+    }
+
+    exePath, err := lookupExe(st.PID)
+    if err != nil || !IsOwnRuntimeBinaryPath(exePath, runtimeBinDirs) {
+        return false, nil
+    }
+
+    if err := killPID(st.PID); err != nil {
+        return false, err
+    }
+    return true, nil
+}
+
+func waitUntilPortReleased(port int, inspect func([]int) ([]PortStatus, error), timeout time.Duration) {
+    deadline := time.Now().Add(timeout)
+    for {
+        statuses, err := inspect([]int{port})
+        if err == nil && len(statuses) > 0 && !statuses[0].InUse {
+            return
+        }
+        if time.Now().After(deadline) {
+            return
+        }
+        time.Sleep(50 * time.Millisecond)
+    }
+}
+
 // DetectPortConflicts memeriksa port layanan aktif serta memberi saran port pengganti bila bentrok
-// dengan proses lain (PID pada ownPIDs diabaikan).
+// dengan proses lain (PID pada ownPIDs diabaikan, dan proses orphan runtime direclaim otomatis).
 func DetectPortConflicts(
     httpPort, httpsPort, mysqlPort int,
     checkHTTPS bool,
@@ -84,8 +351,38 @@ func DetectPortConflicts(
     ownPIDs map[int]bool,
     inspect func([]int) ([]PortStatus, error),
 ) ([]PortConflictInfo, error) {
-    if inspect == nil {
+    return DetectPortConflictsWithRuntime(httpPort, httpsPort, mysqlPort, checkHTTPS, phpWorkerPorts, ownPIDs, DefaultRuntimeBinDirs(""), inspect)
+}
+
+// DetectPortConflictsWithRuntime memeriksa konflik port layanan dengan daftar runtimeBinDirs
+// tertentu untuk reklamasi aman proses orphan sebelum melaporkan konflik ke pengguna.
+func DetectPortConflictsWithRuntime(
+    httpPort, httpsPort, mysqlPort int,
+    checkHTTPS bool,
+    phpWorkerPorts []int,
+    ownPIDs map[int]bool,
+    runtimeBinDirs []string,
+    inspect func([]int) ([]PortStatus, error),
+) ([]PortConflictInfo, error) {
+    return detectPortConflictsWithHooks(httpPort, httpsPort, mysqlPort, checkHTTPS, phpWorkerPorts, ownPIDs, runtimeBinDirs, inspect, nil, nil)
+}
+
+func detectPortConflictsWithHooks(
+    httpPort, httpsPort, mysqlPort int,
+    checkHTTPS bool,
+    phpWorkerPorts []int,
+    ownPIDs map[int]bool,
+    runtimeBinDirs []string,
+    inspect func([]int) ([]PortStatus, error),
+    lookupExe func(int) (string, error),
+    killPID func(int) error,
+) ([]PortConflictInfo, error) {
+    realOS := inspect == nil
+    if realOS {
         inspect = InspectPorts
+        if len(ownPIDs) > 0 {
+            ownPIDs = ExpandOwnPIDsWithChildren(ownPIDs)
+        }
     }
 
     targetPorts := collectValidPorts(httpPort, condPort(checkHTTPS, httpsPort), mysqlPort, phpWorkerPorts)
@@ -157,6 +454,14 @@ func DetectPortConflicts(
             continue
         }
 
+        if reclaimed, recErr := reclaimOrphanPortWithHooks(st, runtimeBinDirs, lookupExe, killPID); recErr == nil && reclaimed {
+            if realOS {
+                waitUntilPortReleased(item.port, inspect, orphanReleaseWaitTimeout)
+            }
+            statusByPort[item.port] = PortStatus{Port: item.port, InUse: false}
+            continue
+        }
+
         suggested, err := FindNextAvailablePort(item.candidates, item.fallbackStart, reserved, isPortInUse)
         if err == nil {
             reserved[suggested] = true
@@ -188,8 +493,36 @@ func ResolveSafePorts(
     ownPIDs map[int]bool,
     inspect func([]int) ([]PortStatus, error),
 ) (SafePortPlan, error) {
-    if inspect == nil {
+    return ResolveSafePortsWithRuntime(httpPort, httpsPort, mysqlPort, phpWorkerPorts, ownPIDs, DefaultRuntimeBinDirs(""), inspect)
+}
+
+// ResolveSafePortsWithRuntime menghitung port aman sekaligus mereklamasi proses orphan runtime
+// pada port target sebelum memindahkan port ke kandidat pengganti.
+func ResolveSafePortsWithRuntime(
+    httpPort, httpsPort, mysqlPort int,
+    phpWorkerPorts []int,
+    ownPIDs map[int]bool,
+    runtimeBinDirs []string,
+    inspect func([]int) ([]PortStatus, error),
+) (SafePortPlan, error) {
+    return resolveSafePortsWithHooks(httpPort, httpsPort, mysqlPort, phpWorkerPorts, ownPIDs, runtimeBinDirs, inspect, nil, nil)
+}
+
+func resolveSafePortsWithHooks(
+    httpPort, httpsPort, mysqlPort int,
+    phpWorkerPorts []int,
+    ownPIDs map[int]bool,
+    runtimeBinDirs []string,
+    inspect func([]int) ([]PortStatus, error),
+    lookupExe func(int) (string, error),
+    killPID func(int) error,
+) (SafePortPlan, error) {
+    realOS := inspect == nil
+    if realOS {
         inspect = InspectPorts
+        if len(ownPIDs) > 0 {
+            ownPIDs = ExpandOwnPIDsWithChildren(ownPIDs)
+        }
     }
 
     plan := SafePortPlan{
@@ -226,6 +559,17 @@ func ResolveSafePorts(
 
     resolveOne := func(serviceID, serviceName string, current int, candidates []int, fallbackStart int) (int, error) {
         inRange := current >= minValidPort && current <= maxValidPort
+        if inRange && !reserved[current] {
+            if st, ok := statusByPort[current]; ok && st.InUse && !(ownPIDs != nil && ownPIDs[st.PID]) {
+                if reclaimed, recErr := reclaimOrphanPortWithHooks(st, runtimeBinDirs, lookupExe, killPID); recErr == nil && reclaimed {
+                    if realOS {
+                        waitUntilPortReleased(current, inspect, orphanReleaseWaitTimeout)
+                    }
+                    statusByPort[current] = PortStatus{Port: current, InUse: false}
+                }
+            }
+        }
+
         occupied := !inRange || reserved[current] || isPortInUse(current)
         if !occupied {
             reserved[current] = true

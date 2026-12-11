@@ -12,7 +12,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-    if outPath := os.Getenv("LIPL_MYSQL_HELPER_ARGS_FILE"); outPath != "" {
+    if outPath := os.Getenv("HAVENAMP_MYSQL_HELPER_ARGS_FILE"); outPath != "" {
         _ = os.WriteFile(outPath, []byte(strings.Join(os.Args[1:], "\n")), 0o644)
         os.Exit(0)
     }
@@ -20,7 +20,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestValidateDatabaseNameSafety(t *testing.T) {
-    validNames := []string{"laravel_lipl", "uks_digital_2026", "app1"}
+    validNames := []string{"laravel_havenamp", "uks_digital_2026", "app1"}
     for _, name := range validNames {
         if err := ValidateDatabaseName(name); err != nil {
             t.Fatalf("nama database valid %q seharusnya lolos, dapat: %v", name, err)
@@ -116,7 +116,7 @@ func TestCreateDatabaseIfNotExists(t *testing.T) {
     }
 
     argsOut := filepath.Join(t.TempDir(), "args.txt")
-    t.Setenv("LIPL_MYSQL_HELPER_ARGS_FILE", argsOut)
+    t.Setenv("HAVENAMP_MYSQL_HELPER_ARGS_FILE", argsOut)
 
     if err := mgr.CreateDatabaseIfNotExists(context.Background(), "toko_online"); err != nil {
         t.Fatalf("CreateDatabaseIfNotExists gagal: %v", err)

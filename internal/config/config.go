@@ -10,6 +10,8 @@ import (
 )
 
 const (
+    AppName              = "HavenAMP"
+    DefaultInstallDir    = `C:\HavenAMP`
     AppVersion           = "1.3.0"
     CurrentSchemaVersion = "1.0.0"
     DefaultHTTPPort      = 80
@@ -27,7 +29,7 @@ const (
     MaxPHPWorkers = 16
 )
 
-// PortsConfig menyimpan daftar port TCP yang dipakai layanan inti lipl.
+// PortsConfig menyimpan daftar port TCP yang dipakai layanan inti HavenAMP.
 type PortsConfig struct {
     HTTP       int `json:"http"`
     HTTPS      int `json:"https"`

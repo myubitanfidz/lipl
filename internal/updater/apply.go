@@ -474,8 +474,8 @@ func detectWrapperFolder(paths []string) string {
 func hasPortableLayout(paths []string) bool {
 	for _, p := range paths {
 		lower := strings.ToLower(p)
-		if lower == "lipl.exe" ||
-			lower == "lipl-hosts.exe" ||
+		if lower == "havenamp.exe" ||
+			lower == "havenamp-hosts.exe" ||
 			strings.HasPrefix(lower, "runtime/bin/nginx/") ||
 			strings.HasPrefix(lower, "runtime/bin/php/") ||
 			strings.HasPrefix(lower, "runtime/bin/mysql/") ||
@@ -544,10 +544,10 @@ func mapPortableEntry(entry *zip.File, rel string, phpVer *string) (stagedCandid
 	}
 
 	switch {
-	case lower == "lipl.exe":
-		return stagedCandidate{entry: entry, relTarget: "lipl.exe", isCoreBinary: true}, true
-	case lower == "lipl-hosts.exe":
-		return stagedCandidate{entry: entry, relTarget: "lipl-hosts.exe", isCoreBinary: true}, true
+	case lower == "havenamp.exe":
+		return stagedCandidate{entry: entry, relTarget: "HavenAMP.exe", isCoreBinary: true}, true
+	case lower == "havenamp-hosts.exe":
+		return stagedCandidate{entry: entry, relTarget: "havenamp-hosts.exe", isCoreBinary: true}, true
 	case strings.HasPrefix(lower, "runtime/bin/nginx/"):
 		if len(rel) <= len("runtime/bin/nginx/") {
 			return stagedCandidate{}, false

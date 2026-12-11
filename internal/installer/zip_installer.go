@@ -201,7 +201,7 @@ func InstallZip(opts InstallOptions) (InstallResult, error) {
     if err := os.MkdirAll(opts.TmpDir, 0o755); err != nil {
         return InstallResult{}, fmt.Errorf("gagal membuat direktori staging: %w", err)
     }
-    stagingDir, err := os.MkdirTemp(opts.TmpDir, "lipl-zip-stage-*")
+    stagingDir, err := os.MkdirTemp(opts.TmpDir, "havenamp-zip-stage-*")
     if err != nil {
         return InstallResult{}, fmt.Errorf("gagal membuat folder staging sementara: %w", err)
     }

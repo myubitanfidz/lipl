@@ -18,11 +18,11 @@ import (
 )
 
 const (
-    // RootCACommonName adalah identitas unik sertifikat Root CA lokal milik lipl.
-    RootCACommonName = "lipl Local Development Root CA"
+    // RootCACommonName adalah identitas unik sertifikat Root CA lokal milik HavenAMP.
+    RootCACommonName = "HavenAMP Local Root CA"
 
-    rootCertFilename = "lipl-root-ca.crt"
-    rootKeyFilename  = "lipl-root-ca.key"
+    rootCertFilename = "havenamp-root-ca.crt"
+    rootKeyFilename  = "havenamp-root-ca.key"
 
     rootCAValidity    = 10 * 365 * 24 * time.Hour
     leafCertValidity  = 395 * 24 * time.Hour // Di bawah batas 398 hari browser modern (Chrome/Edge)
@@ -165,7 +165,7 @@ func (m *Manager) EnsureRootCA() (CertPair, error) {
         SerialNumber: serial,
         Subject: pkix.Name{
             CommonName:   RootCACommonName,
-            Organization: []string{"lipl Local Dev"},
+            Organization: []string{"HavenAMP Local Dev"},
         },
         NotBefore:             now.Add(-clockSkewBuffer),
         NotAfter:              now.Add(rootCAValidity),
@@ -189,7 +189,7 @@ func (m *Manager) EnsureRootCA() (CertPair, error) {
 }
 
 // EnsureDomainCert mencetak atau memakai ulang sertifikat leaf untuk domain dan wildcard-nya
-// yang ditandatangani langsung oleh Root CA lokal lipl.
+// yang ditandatangani langsung oleh Root CA lokal HavenAMP.
 func (m *Manager) EnsureDomainCert(domain string) (CertPair, error) {
     cleaned := strings.ToLower(strings.TrimSpace(domain))
     if cleaned == "" || strings.ContainsAny(cleaned, " \t\r\n/\\:;\"'") {
@@ -227,7 +227,7 @@ func (m *Manager) EnsureDomainCert(domain string) (CertPair, error) {
         SerialNumber: serial,
         Subject: pkix.Name{
             CommonName:   cleaned,
-            Organization: []string{"lipl Local Dev"},
+            Organization: []string{"HavenAMP Local Dev"},
         },
         DNSNames:              []string{cleaned, "*." + cleaned},
         NotBefore:             now.Add(-clockSkewBuffer),

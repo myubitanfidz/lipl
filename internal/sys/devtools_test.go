@@ -13,16 +13,16 @@ import (
 func TestBuildToolEnvDeduplicatesAndPreservesCaseInsensitivePath(t *testing.T) {
     base := []string{
         "OS=Windows_NT",
-        `Path=C:\Windows\System32;D:\lipl\bin\php\;C:\Program Files\Git\cmd`,
+        `Path=C:\Windows\System32;D:\HavenAMP\bin\php\;C:\Program Files\Git\cmd`,
         "TEMP=C:\\Temp",
     }
     baseCopy := append([]string(nil), base...)
 
     got := BuildToolEnv(
         base,
-        `D:\lipl\bin\php`,
-        `D:\lipl\bin\mysql\bin\`,
-        `d:\lipl\bin\PHP\`, // duplikat case-insensitive
+        `D:\HavenAMP\bin\php`,
+        `D:\HavenAMP\bin\mysql\bin\`,
+        `d:\havenamp\bin\PHP\`, // duplikat case-insensitive
     )
 
     // baseEnv tidak boleh termutasi.
@@ -46,8 +46,8 @@ func TestBuildToolEnvDeduplicatesAndPreservesCaseInsensitivePath(t *testing.T) {
 
     parts := strings.Split(pathVal, ";")
     want := []string{
-        `D:\lipl\bin\php`,
-        `D:\lipl\bin\mysql\bin`,
+        `D:\HavenAMP\bin\php`,
+        `D:\HavenAMP\bin\mysql\bin`,
         `C:\Windows\System32`,
         `C:\Program Files\Git\cmd`,
     }

@@ -435,8 +435,8 @@ func (m *ProcessManager) StopAll(timeout time.Duration) error {
     return errors.Join(errs...)
 }
 
-// CleanupOrphans membersihkan proses sisa dari sesi lipl sebelumnya yang mati mendadak.
-// Verifikasi nama executable mencegah lipl salah mematikan aplikasi lain jika PID didaur ulang OS.
+// CleanupOrphans membersihkan proses sisa dari sesi HavenAMP sebelumnya yang mati mendadak.
+// Verifikasi nama executable mencegah HavenAMP salah mematikan aplikasi lain jika PID didaur ulang OS.
 func (m *ProcessManager) CleanupOrphans() ([]string, error) {
     records := m.pidStore.All()
     cleaned := make([]string, 0)

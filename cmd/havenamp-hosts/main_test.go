@@ -7,7 +7,7 @@ import (
     "path/filepath"
     "testing"
 
-    "lipl/internal/vhost"
+    "havenamp/internal/vhost"
 )
 
 func TestRunRejectsCustomHostsFileWhenElevated(t *testing.T) {

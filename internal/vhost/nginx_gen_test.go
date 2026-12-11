@@ -33,7 +33,7 @@ func TestRenderProjectConfigLaravelPublicRootAndTryFiles(t *testing.T) {
 		SitesEnabledDir: filepath.Join(base, "sites-enabled"),
 		NginxConfDir:    filepath.Join(base, "nginx", "conf"),
 		HTTPPort:        80,
-		UpstreamName:    "lipl_php_pool",
+		UpstreamName:    "havenamp_php_pool",
 	})
 	if err != nil {
 		t.Fatalf("NewNginxGenerator: %v", err)

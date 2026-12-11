@@ -12,12 +12,12 @@ import (
     "sync"
     "time"
 
-    "lipl/internal/config"
-    "lipl/internal/core"
-    "lipl/internal/drivers"
-    "lipl/internal/ssl"
-    "lipl/internal/sys"
-    "lipl/internal/vhost"
+    "havenamp/internal/config"
+    "havenamp/internal/core"
+    "havenamp/internal/drivers"
+    "havenamp/internal/ssl"
+    "havenamp/internal/sys"
+    "havenamp/internal/vhost"
 )
 
 const bytesPerMB = 1024.0 * 1024.0
@@ -43,7 +43,7 @@ type HealthCheckItem struct {
     Message string `json:"message"`
 }
 
-// HealthReport adalah laporan menyeluruh kondisi instalasi dan kesehatan runtime lipl.
+// HealthReport adalah laporan menyeluruh kondisi instalasi dan kesehatan runtime HavenAMP.
 type HealthReport struct {
     CheckedAt     time.Time         `json:"checkedAt"`
     OverallStatus string            `json:"overallStatus"` // "ok", "warning", "error"
@@ -99,20 +99,20 @@ func RunHealthCheck(in HealthCheckInput) HealthReport {
     // 2. Directory Junction PHP & ketersediaan php.ini
     items[3] = checkPHPJunctionAndIni(paths)
 
-    // 4. Helper elevasi UAC (lipl-hosts.exe)
+    // 4. Helper elevasi UAC (havenamp-hosts.exe)
     if in.HelperPath != "" {
         items[5] = HealthCheckItem{
             Key:     "hosts_helper",
-            Title:   "Helper UAC (lipl-hosts.exe)",
+            Title:   "Helper UAC (havenamp-hosts.exe)",
             Status:  "ok",
             Message: fmt.Sprintf("Tersedia di %s", in.HelperPath),
         }
     } else {
         items[5] = HealthCheckItem{
             Key:     "hosts_helper",
-            Title:   "Helper UAC (lipl-hosts.exe)",
+            Title:   "Helper UAC (havenamp-hosts.exe)",
             Status:  "warning",
-            Message: "lipl-hosts.exe tidak ditemukan; sinkronisasi file hosts dan trust Root CA tidak dapat dijalankan",
+            Message: "havenamp-hosts.exe tidak ditemukan; sinkronisasi file hosts dan trust Root CA tidak dapat dijalankan",
         }
     }
 

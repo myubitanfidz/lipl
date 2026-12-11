@@ -12,18 +12,18 @@ import (
 )
 
 func TestMergePathEntriesPreservesUserPathsAndPrunesManaged(t *testing.T) {
-    managedRoot := `D:\lipl\runtime\bin`
+    managedRoot := `D:\HavenAMP\runtime\bin`
     existing := strings.Join([]string{
         `C:\Users\User\go\bin`,
-        `D:\lipl\runtime\bin\php\php-8.2`,
+        `D:\HavenAMP\runtime\bin\php\php-8.2`,
         `C:\Program Files\Git\cmd`,
         `%USERPROFILE%\AppData\Local\Programs\Python`,
     }, ";")
 
     desired := []string{
-        `D:\lipl\runtime\bin\php\current`,
-        `D:\lipl\runtime\bin\mysql\bin`,
-        `D:\lipl\runtime\bin\php\current\`, // Duplikat dengan trailing slash harus dibersihkan
+        `D:\HavenAMP\runtime\bin\php\current`,
+        `D:\HavenAMP\runtime\bin\mysql\bin`,
+        `D:\HavenAMP\runtime\bin\php\current\`, // Duplikat dengan trailing slash harus dibersihkan
     }
 
     merged, changed := MergePathEntries(existing, desired, managedRoot)
@@ -33,8 +33,8 @@ func TestMergePathEntriesPreservesUserPathsAndPrunesManaged(t *testing.T) {
 
     parts := strings.Split(merged, ";")
     expectedOrder := []string{
-        `D:\lipl\runtime\bin\php\current`,
-        `D:\lipl\runtime\bin\mysql\bin`,
+        `D:\HavenAMP\runtime\bin\php\current`,
+        `D:\HavenAMP\runtime\bin\mysql\bin`,
         `C:\Users\User\go\bin`,
         `C:\Program Files\Git\cmd`,
         `%USERPROFILE%\AppData\Local\Programs\Python`,
@@ -198,10 +198,10 @@ func TestEnsurePHPDevDefaultsTunesDefaultsAndPreservesCustomAndOpcacheBlock(t *t
         ";extension_dir = \"ext\"",
         "upload_max_filesize = 2M",
         ";opcache.revalidate_freq=2",
-        "; >>> LIPL_OPCACHE_TUNING",
+        "; >>> HAVENAMP_OPCACHE_TUNING",
         "opcache.enable=1",
         "opcache.revalidate_freq=2",
-        "; <<< LIPL_OPCACHE_TUNING",
+        "; <<< HAVENAMP_OPCACHE_TUNING",
     }, "\r\n") + "\r\n"
 
     if err := os.WriteFile(iniPath, []byte(initial), 0o644); err != nil {
@@ -227,9 +227,9 @@ func TestEnsurePHPDevDefaultsTunesDefaultsAndPreservesCustomAndOpcacheBlock(t *t
         "upload_max_filesize = 64M",
         "post_max_size = 64M",
         "opcache.revalidate_freq = 0",
-        "; >>> LIPL_OPCACHE_TUNING",
+        "; >>> HAVENAMP_OPCACHE_TUNING",
         "opcache.enable=1",
-        "; <<< LIPL_OPCACHE_TUNING",
+        "; <<< HAVENAMP_OPCACHE_TUNING",
     } {
         if !strings.Contains(updated, want) {
             t.Fatalf("php.ini tidak memuat %q:\n%s", want, updated)
@@ -275,10 +275,10 @@ func TestEnableAvailableExtensionsBatchWritePreservesCustomBlocks(t *testing.T) 
         ";extension=curl",
         ";extension=mbstring",
         ";extension=imagick",
-        "; >>> LIPL_OPCACHE_TUNING",
+        "; >>> HAVENAMP_OPCACHE_TUNING",
         "opcache.enable=1",
         "opcache.memory_consumption=128",
-        "; <<< LIPL_OPCACHE_TUNING",
+        "; <<< HAVENAMP_OPCACHE_TUNING",
     }, "\r\n") + "\r\n"
 
     if err := os.WriteFile(iniPath, []byte(initial), 0o644); err != nil {
@@ -304,9 +304,9 @@ func TestEnableAvailableExtensionsBatchWritePreservesCustomBlocks(t *testing.T) 
         "extension=mbstring",
         "extension=pdo_mysql",
         ";extension=imagick",
-        "; >>> LIPL_OPCACHE_TUNING",
+        "; >>> HAVENAMP_OPCACHE_TUNING",
         "opcache.memory_consumption=128",
-        "; <<< LIPL_OPCACHE_TUNING",
+        "; <<< HAVENAMP_OPCACHE_TUNING",
     } {
         if !strings.Contains(updated, want) {
             t.Fatalf("php.ini hasil batch tidak memuat %q:\n%s", want, updated)

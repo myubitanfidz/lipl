@@ -7,10 +7,10 @@ import (
     "os"
     "path/filepath"
 
-    "lipl/internal/config"
-    "lipl/internal/core"
-    "lipl/internal/drivers"
-    "lipl/internal/sys"
+    "havenamp/internal/config"
+    "havenamp/internal/core"
+    "havenamp/internal/drivers"
+    "havenamp/internal/sys"
 )
 
 // DefaultPHPExtensions adalah ekstensi standar agar Laravel dan Adminer langsung berjalan.
@@ -42,7 +42,7 @@ type StepResult struct {
     Message string `json:"message"`
 }
 
-// Report merangkum status kesiapan runtime lipl setelah First-Run Setup dijalankan.
+// Report merangkum status kesiapan runtime HavenAMP setelah First-Run Setup dijalankan.
 type Report struct {
     Ready           bool             `json:"ready"`
     Config          config.AppConfig `json:"config"`

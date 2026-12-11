@@ -21,7 +21,7 @@ import (
     "syscall"
     "time"
 
-    "lipl/internal/core"
+    "havenamp/internal/core"
 )
 
 const (
@@ -807,7 +807,7 @@ func (m *Manager) downloadToTempFile(
     if err != nil {
         return "", 0, 0, fmt.Errorf("gagal menyiapkan permintaan unduh %s: %w", label, err)
     }
-    req.Header.Set("User-Agent", "lipl-local-dev/1.0")
+    req.Header.Set("User-Agent", "HavenAMP-local-dev/1.0")
 
     resp, err := client.Do(req)
     if err != nil {

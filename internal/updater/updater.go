@@ -17,7 +17,7 @@ import (
 
 const (
 	// DefaultReleaseAPIURL is the GitHub Releases API endpoint for latest release checks.
-	DefaultReleaseAPIURL = "https://api.github.com/repos/myubitanfidz/lipl/releases/latest"
+	DefaultReleaseAPIURL = "https://api.github.com/repos/myubitanfidz/HavenAMP/releases/latest"
 	// DefaultMaxManifestBytes limits the maximum size of the release API JSON response.
 	DefaultMaxManifestBytes int64 = 2 * 1024 * 1024
 	// DefaultMaxDownloadBytes limits the maximum size of a downloaded release archive.
@@ -195,7 +195,7 @@ func (c *Client) CheckLatest(ctx context.Context) (UpdateCheckResult, error) {
 	if err != nil {
 		return UpdateCheckResult{}, fmt.Errorf("create release request: %w", err)
 	}
-	req.Header.Set("User-Agent", "lipl-updater/"+c.CurrentVersion)
+	req.Header.Set("User-Agent", "HavenAMP-updater/"+c.CurrentVersion)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := httpClient.Do(req)
@@ -279,7 +279,7 @@ func (c *Client) DownloadAsset(ctx context.Context, downloadURL, destPath string
 	if err != nil {
 		return fmt.Errorf("create download request: %w", err)
 	}
-	req.Header.Set("User-Agent", "lipl-updater/"+c.CurrentVersion)
+	req.Header.Set("User-Agent", "HavenAMP-updater/"+c.CurrentVersion)
 
 	resp, err := dlClient.Do(req)
 	if err != nil {

@@ -12,13 +12,13 @@ import (
 	"strings"
 	"testing"
 
-	"lipl/internal/composer"
-	"lipl/internal/sys"
-	"lipl/internal/vhost"
+	"havenamp/internal/composer"
+	"havenamp/internal/sys"
+	"havenamp/internal/vhost"
 )
 
 func TestMain(m *testing.M) {
-	if mode := os.Getenv("LIPL_FAKE_PHP_MODE"); mode != "" {
+	if mode := os.Getenv("HAVENAMP_FAKE_PHP_MODE"); mode != "" {
 		runFakePHPHelper(mode)
 		return
 	}
@@ -392,7 +392,7 @@ func TestCreateLaravelFlowAndCleanup(t *testing.T) {
 	})
 
 	t.Run("composer create-project failure cleans partial dir", func(t *testing.T) {
-		t.Setenv("LIPL_FAKE_PHP_MODE", "fail-create")
+		t.Setenv("HAVENAMP_FAKE_PHP_MODE", "fail-create")
 		deps, reg, wwwDir := setupFakeLaravelRuntime(t, true)
 		_, err := Create(context.Background(), CreateRequest{
 			Name:     "broken-app",
@@ -410,7 +410,7 @@ func TestCreateLaravelFlowAndCleanup(t *testing.T) {
 	})
 
 	t.Run("laravel full success with extensions, env patch, and migrate", func(t *testing.T) {
-		t.Setenv("LIPL_FAKE_PHP_MODE", "ok")
+		t.Setenv("HAVENAMP_FAKE_PHP_MODE", "ok")
 		deps, _, wwwDir := setupFakeLaravelRuntime(t, true)
 		var reloaded bool
 		var events []CreateProgressEvent
@@ -492,7 +492,7 @@ func TestCreateLaravelFlowAndCleanup(t *testing.T) {
 	})
 
 	t.Run("migrate failure produces warning without failing project creation", func(t *testing.T) {
-		t.Setenv("LIPL_FAKE_PHP_MODE", "fail-migrate")
+		t.Setenv("HAVENAMP_FAKE_PHP_MODE", "fail-migrate")
 		deps, reg, _ := setupFakeLaravelRuntime(t, true)
 		res, err := Create(context.Background(), CreateRequest{
 			Name:       "migrate-warn",

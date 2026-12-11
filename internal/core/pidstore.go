@@ -10,7 +10,7 @@ import (
     "time"
 )
 
-// PIDRecord menyimpan jejak proses yang dijalankan oleh lipl agar bisa dilacak
+// PIDRecord menyimpan jejak proses yang dijalankan oleh HavenAMP agar bisa dilacak
 // ulang dan dibersihkan jika aplikasi tertutup paksa.
 type PIDRecord struct {
     ID             string    `json:"id"`

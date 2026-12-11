@@ -90,7 +90,7 @@ func TestManagerStartCaptureURLAndStopWithMockProcess(t *testing.T) {
     mgr := NewManager(binDir, logsDir)
     mgr.startTimeout = 8 * time.Second
     mgr.buildCmd = func(_ string, _ StartOptions) *exec.Cmd {
-        cmd := exec.Command("cmd.exe", "/C", "echo https://demo-lipl-test.trycloudflare.com & ping -n 20 127.0.0.1 >nul")
+        cmd := exec.Command("cmd.exe", "/C", "echo https://demo-havenamp-test.trycloudflare.com & ping -n 20 127.0.0.1 >nul")
         cmd.SysProcAttr = &syscall.SysProcAttr{
             HideWindow:    true,
             CreationFlags: createNoWindowFlag,
@@ -110,7 +110,7 @@ func TestManagerStartCaptureURLAndStopWithMockProcess(t *testing.T) {
     if err != nil {
         t.Fatalf("Manager.Start gagal: %v", err)
     }
-    if !info.Running || info.PublicURL != "https://demo-lipl-test.trycloudflare.com" || info.PID <= 0 {
+    if !info.Running || info.PublicURL != "https://demo-havenamp-test.trycloudflare.com" || info.PID <= 0 {
         t.Fatalf("hasil Manager.Start tidak sesuai: %+v", info)
     }
 
@@ -377,7 +377,7 @@ func TestExtractNgrokURL(t *testing.T) {
 }
 
 func TestBuildNgrokArgs(t *testing.T) {
-    cfgPath := `C:\lipl\runtime\etc\ngrok\ngrok.yml`
+    cfgPath := `C:\HavenAMP\runtime\etc\ngrok\ngrok.yml`
     args := BuildNgrokArgs(StartOptions{
         Provider:   ProviderNgrok,
         TargetURL:  "http://127.0.0.1:8080",

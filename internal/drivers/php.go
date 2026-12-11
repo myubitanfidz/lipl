@@ -10,8 +10,8 @@ import (
     "sync"
     "time"
 
-    "lipl/internal/core"
-    "lipl/internal/sys"
+    "havenamp/internal/core"
+    "havenamp/internal/sys"
 )
 
 const (
@@ -166,9 +166,29 @@ func (d *PHPDriver) Start() error {
     if err != nil {
         return fmt.Errorf("gagal memeriksa port PHP pool: %w", err)
     }
+    runtimeBinDirs := core.DefaultRuntimeBinDirs(d.cfg.Paths.BinDir)
     for _, st := range portStatuses {
         if st.InUse {
-            return fmt.Errorf("port PHP worker %d sedang dipakai oleh %s (PID %d)", st.Port, st.ProcessName, st.PID)
+            if reclaimed, recErr := core.ReclaimOrphanPort(st, runtimeBinDirs); recErr == nil && reclaimed {
+                _ = waitForPortState(st.Port, false, 3*time.Second, nil)
+                recheck, reErr := core.InspectPort(st.Port)
+                if reErr != nil {
+                    return fmt.Errorf("gagal memeriksa ulang port PHP worker %d: %w", st.Port, reErr)
+                }
+                st = recheck
+            }
+            if st.InUse {
+                return &core.PortConflictError{
+                    Info: core.PortConflictInfo{
+                        ServiceID:   phpDriverID,
+                        ServiceName: "PHP-CGI",
+                        Port:        st.Port,
+                        PID:         st.PID,
+                        ProcessName: st.ProcessName,
+                        Message:     fmt.Sprintf("port PHP worker %d sedang dipakai oleh %s (PID %d)", st.Port, st.ProcessName, st.PID),
+                    },
+                }
+            }
         }
     }
 

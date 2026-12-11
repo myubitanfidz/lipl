@@ -11,9 +11,9 @@ import (
     "testing"
     "time"
 
-    "lipl/internal/project"
-    "lipl/internal/sys"
-    "lipl/internal/vhost"
+    "havenamp/internal/project"
+    "havenamp/internal/sys"
+    "havenamp/internal/vhost"
 )
 
 func TestAppDashboardProjectsAndLogsIntegration(t *testing.T) {

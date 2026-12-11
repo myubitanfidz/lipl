@@ -4,6 +4,9 @@ package core
 
 import (
     "errors"
+    "os"
+    "path/filepath"
+    "strings"
     "testing"
 )
 
@@ -157,5 +160,191 @@ func TestPortConflictErrorMessage(t *testing.T) {
     }
     if err.Error() != "port 80 sedang dipakai oleh System (PID 4)" {
         t.Fatalf("pesan error tidak sesuai: %q", err.Error())
+    }
+}
+
+func TestIsOwnRuntimeBinaryPath(t *testing.T) {
+    binDirs := DefaultRuntimeBinDirs(`D:\Custom\HavenAMP\runtime\bin`)
+
+    // Memastikan sibling legacy lipl dir ditambahkan otomatis.
+    var hasSiblingLipl bool
+    for _, d := range binDirs {
+        if strings.EqualFold(d, `D:\Custom\lipl\runtime\bin`) {
+            hasSiblingLipl = true
+        }
+    }
+    if !hasSiblingLipl {
+        t.Fatalf("DefaultRuntimeBinDirs seharusnya menyertakan sibling legacy lipl dir: %v", binDirs)
+    }
+
+    allowedCases := []struct {
+        name string
+        path string
+        dirs []string
+    }{
+        {"havenamp nginx", `C:\HavenAMP\runtime\bin\nginx\nginx.exe`, binDirs},
+        {"havenamp mysql case-insensitive", `c:\havenamp\runtime\bin\mysql\bin\MYSQLD.EXE`, binDirs},
+        {"legacy lipl php-cgi", `C:\lipl\runtime\bin\php\current\php-cgi.exe`, binDirs},
+        {"extended prefix", `\\?\D:\Custom\HavenAMP\runtime\bin\nginx\nginx.exe`, binDirs},
+        {"custom sibling legacy", `D:\Custom\lipl\runtime\bin\mysql\bin\mysqld.exe`, binDirs},
+    }
+    for _, tc := range allowedCases {
+        if !IsOwnRuntimeBinaryPath(tc.path, tc.dirs) {
+            t.Errorf("kasus %q (%s) seharusnya diizinkan", tc.name, tc.path)
+        }
+    }
+
+    rejectedCases := []struct {
+        name string
+        path string
+        dirs []string
+    }{
+        {"empty path", "", binDirs},
+        {"relative path", `runtime\bin\nginx\nginx.exe`, binDirs},
+        {"sibling prefix attack", `C:\HavenAMP\runtime\bin_evil\nginx\nginx.exe`, binDirs},
+        {"traversal out of bin", `C:\HavenAMP\runtime\bin\..\..\Windows\System32\nginx.exe`, binDirs},
+        {"external xampp", `C:\xampp\apache\bin\httpd.exe`, binDirs},
+        {"external xampp mysqld", `C:\xampp\mysql\bin\mysqld.exe`, binDirs},
+        {"windows system", `C:\Windows\System32\cmd.exe`, binDirs},
+        {"non-allowlisted exe inside runtime", `C:\HavenAMP\runtime\bin\cmd.exe`, binDirs},
+        {"invalid root dir C:\\", `C:\Windows\nginx.exe`, []string{`C:\`}},
+        {"invalid root dir C:\\Windows", `C:\Windows\System32\nginx.exe`, []string{`C:\Windows`}},
+        {"empty dirs", `C:\HavenAMP\runtime\bin\nginx\nginx.exe`, nil},
+    }
+    for _, tc := range rejectedCases {
+        if IsOwnRuntimeBinaryPath(tc.path, tc.dirs) {
+            t.Errorf("kasus %q (%s) dengan dirs=%v seharusnya DITOLAK", tc.name, tc.path, tc.dirs)
+        }
+    }
+}
+
+func TestLookupProcessExecutablePathCurrentProcess(t *testing.T) {
+    if got, err := LookupProcessExecutablePath(4); err != nil || got != "" {
+        t.Fatalf("PID sistem 4 seharusnya mengembalikan kosong tanpa error, dapat (%q, %v)", got, err)
+    }
+
+    exe, err := LookupProcessExecutablePath(os.Getpid())
+    if err != nil {
+        t.Fatalf("LookupProcessExecutablePath(os.Getpid()) gagal: %v", err)
+    }
+    if exe == "" || !filepath.IsAbs(exe) {
+        t.Fatalf("path executable proses saat ini tidak valid: %q", exe)
+    }
+}
+
+func TestDetectPortConflictsReclaimsOrphansAndReportsExternal(t *testing.T) {
+    binDirs := DefaultRuntimeBinDirs(`C:\HavenAMP\runtime\bin`)
+    busy := map[int]PortStatus{
+        80:   {Port: 80, InUse: true, PID: 2001, ProcessName: "nginx.exe"},
+        443:  {Port: 443, InUse: true, PID: 1001, ProcessName: "nginx.exe"}, // own active PID
+        3306: {Port: 3306, InUse: true, PID: 3001, ProcessName: "httpd.exe"}, // external XAMPP
+        9001: {Port: 9001, InUse: true, PID: 2002, ProcessName: "php-cgi.exe"},
+        9002: {Port: 9002, InUse: true, PID: 2003, ProcessName: "mysqld.exe"},
+    }
+
+    exeByPID := map[int]string{
+        2001: `C:\HavenAMP\runtime\bin\nginx\nginx.exe`,
+        2002: `C:\lipl\runtime\bin\php\current\php-cgi.exe`,
+        2003: `C:\HavenAMP\runtime\bin\mysql\bin\mysqld.exe`,
+        3001: `C:\xampp\apache\bin\httpd.exe`,
+    }
+    killed := make(map[int]bool)
+
+    mockInspect := func(ports []int) ([]PortStatus, error) {
+        out := make([]PortStatus, 0, len(ports))
+        for _, p := range ports {
+            if st, ok := busy[p]; ok {
+                out = append(out, st)
+            } else {
+                out = append(out, PortStatus{Port: p, InUse: false})
+            }
+        }
+        return out, nil
+    }
+    mockLookup := func(pid int) (string, error) {
+        p, ok := exeByPID[pid]
+        if !ok {
+            return "", errors.New("not found")
+        }
+        return p, nil
+    }
+    mockKill := func(pid int) error {
+        killed[pid] = true
+        return nil
+    }
+
+    ownPIDs := map[int]bool{1001: true}
+    conflicts, err := detectPortConflictsWithHooks(
+        80, 443, 3306, true, []int{9001, 9002},
+        ownPIDs, binDirs, mockInspect, mockLookup, mockKill,
+    )
+    if err != nil {
+        t.Fatalf("detectPortConflictsWithHooks gagal: %v", err)
+    }
+
+    if !killed[2001] || !killed[2002] || !killed[2003] {
+        t.Fatalf("semua proses orphan seharusnya direclaim, killed=%v", killed)
+    }
+    if killed[1001] {
+        t.Fatalf("own active PID 1001 tidak boleh dihentikan")
+    }
+    if killed[3001] {
+        t.Fatalf("proses eksternal XAMPP PID 3001 tidak boleh dihentikan")
+    }
+
+    if len(conflicts) != 1 {
+        t.Fatalf("seharusnya hanya ada 1 konflik (external 3306), dapat %d: %+v", len(conflicts), conflicts)
+    }
+    if conflicts[0].ServiceID != "mysql" || conflicts[0].Port != 3306 || conflicts[0].PID != 3001 {
+        t.Fatalf("detail konflik eksternal tidak sesuai: %+v", conflicts[0])
+    }
+}
+
+func TestResolveSafePortsReclaimsOrphans(t *testing.T) {
+    binDirs := DefaultRuntimeBinDirs(`C:\HavenAMP\runtime\bin`)
+    busy := map[int]PortStatus{
+        80:   {Port: 80, InUse: true, PID: 4001, ProcessName: "nginx.exe"},
+        443:  {Port: 443, InUse: true, PID: 4001, ProcessName: "nginx.exe"},
+        3306: {Port: 3306, InUse: true, PID: 4002, ProcessName: "mysqld.exe"},
+    }
+    exeByPID := map[int]string{
+        4001: `C:\HavenAMP\runtime\bin\nginx\nginx.exe`,
+        4002: `C:\lipl\runtime\bin\mysql\bin\mysqld.exe`,
+    }
+    killed := make(map[int]bool)
+
+    mockInspect := func(ports []int) ([]PortStatus, error) {
+        out := make([]PortStatus, 0, len(ports))
+        for _, p := range ports {
+            if st, ok := busy[p]; ok {
+                out = append(out, st)
+            } else {
+                out = append(out, PortStatus{Port: p, InUse: false})
+            }
+        }
+        return out, nil
+    }
+    mockLookup := func(pid int) (string, error) {
+        return exeByPID[pid], nil
+    }
+    mockKill := func(pid int) error {
+        killed[pid] = true
+        return nil
+    }
+
+    plan, err := resolveSafePortsWithHooks(
+        80, 443, 3306, []int{9001, 9002}, nil, binDirs, mockInspect, mockLookup, mockKill,
+    )
+    if err != nil {
+        t.Fatalf("resolveSafePortsWithHooks gagal: %v", err)
+    }
+    if plan.Changed || len(plan.Conflicts) != 0 {
+        t.Fatalf("Changed seharusnya false ketika hanya orphan yang menempati port target: %+v", plan)
+    }
+    if plan.HTTP != 80 || plan.HTTPS != 443 || plan.MySQL != 3306 {
+        t.Fatalf("port target seharusnya tetap dipertahankan: %+v", plan)
+    }
+    if !killed[4001] || !killed[4002] {
+        t.Fatalf("orphan PID seharusnya telah direclaim: %v", killed)
     }
 }

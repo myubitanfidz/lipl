@@ -10,7 +10,7 @@ import (
     "strings"
     "time"
 
-    "lipl/internal/core"
+    "havenamp/internal/core"
 )
 
 const (
@@ -215,15 +215,24 @@ func (d *NginxDriver) Start() error {
         return fmt.Errorf("gagal memeriksa port HTTP %d: %w", d.cfg.HTTPPort, err)
     }
     if portStatus.InUse {
-        return &core.PortConflictError{
-            Info: core.PortConflictInfo{
-                ServiceID:   nginxProcessID,
-                ServiceName: "Nginx",
-                Port:        portStatus.Port,
-                PID:         portStatus.PID,
-                ProcessName: portStatus.ProcessName,
-                Message:     fmt.Sprintf("port %d sedang dipakai oleh %s (PID %d)", portStatus.Port, portStatus.ProcessName, portStatus.PID),
-            },
+        if reclaimed, recErr := core.ReclaimOrphanPort(portStatus, core.DefaultRuntimeBinDirs(d.cfg.Paths.BinDir)); recErr == nil && reclaimed {
+            _ = waitForPortState(d.cfg.HTTPPort, false, 3*time.Second, nil)
+            portStatus, err = core.InspectPort(d.cfg.HTTPPort)
+            if err != nil {
+                return fmt.Errorf("gagal memeriksa ulang port HTTP %d: %w", d.cfg.HTTPPort, err)
+            }
+        }
+        if portStatus.InUse {
+            return &core.PortConflictError{
+                Info: core.PortConflictInfo{
+                    ServiceID:   nginxProcessID,
+                    ServiceName: "Nginx",
+                    Port:        portStatus.Port,
+                    PID:         portStatus.PID,
+                    ProcessName: portStatus.ProcessName,
+                    Message:     fmt.Sprintf("port %d sedang dipakai oleh %s (PID %d)", portStatus.Port, portStatus.ProcessName, portStatus.PID),
+                },
+            }
         }
     }
 
@@ -370,7 +379,7 @@ http {
     uwsgi_temp_path       "%s/uwsgi";
     scgi_temp_path        "%s/scgi";
 
-    upstream lipl_php_pool {
+    upstream havenamp_php_pool {
 %s    }
 
     server {
@@ -378,7 +387,7 @@ http {
         server_name  localhost;
 
         location / {
-            return 200 "lipl Nginx aktif\n";
+            return 200 "HavenAMP Nginx aktif\n";
             add_header Content-Type text/plain;
         }
     }

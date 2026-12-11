@@ -8,9 +8,9 @@ import (
     "strings"
     "testing"
 
-    "lipl/internal/config"
-    "lipl/internal/drivers"
-    "lipl/internal/sys"
+    "havenamp/internal/config"
+    "havenamp/internal/drivers"
+    "havenamp/internal/sys"
 )
 
 func TestFirstRunSetupWithStubBinaries(t *testing.T) {

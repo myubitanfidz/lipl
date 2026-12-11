@@ -132,7 +132,7 @@ func (m *Manager) Ensure(ctx context.Context, onProgress func(Progress)) (string
 	if err != nil {
 		return "", fmt.Errorf("create composer download request: %w", err)
 	}
-	req.Header.Set("User-Agent", "lipl-composer-manager")
+	req.Header.Set("User-Agent", "HavenAMP-composer-manager")
 
 	resp, err := client.Do(req)
 	if err != nil {

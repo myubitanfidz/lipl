@@ -17,7 +17,7 @@ func main() {
     app := NewApp()
 
     err := wails.Run(&options.App{
-        Title:     "lipl - Lingkungan Pengembangan Lokal",
+        Title:     "HavenAMP - Lingkungan Pengembangan Lokal",
         Width:     1160,
         Height:    740,
         MinWidth:  940,
@@ -30,7 +30,7 @@ func main() {
         OnBeforeClose:    app.beforeClose,
         OnShutdown:       app.shutdown,
         SingleInstanceLock: &options.SingleInstanceLock{
-            UniqueId: "lipl-local-dev-environment-v1",
+            UniqueId: "havenamp-local-dev-environment-v1",
             OnSecondInstanceLaunch: func(secondInstanceData options.SecondInstanceData) {
                 app.ShowWindow()
             },

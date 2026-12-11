@@ -7,9 +7,9 @@ import (
     "os"
     "path/filepath"
 
-    "lipl/internal/config"
-    "lipl/internal/setup"
-    "lipl/internal/sys"
+    "havenamp/internal/config"
+    "havenamp/internal/setup"
+    "havenamp/internal/sys"
 )
 
 // SettingsPayload membawa nilai pengaturan yang dikirim dari formulir halaman Pengaturan.
@@ -168,7 +168,7 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
         } else {
             changed, err := sys.RemoveManagedUserPaths(paths.BinDir)
             if err != nil {
-                warnings = append(warnings, fmt.Sprintf("Hapus User PATH lipl: %v", err))
+                warnings = append(warnings, fmt.Sprintf("Hapus User PATH HavenAMP: %v", err))
             } else {
                 pathSynced = changed
             }
