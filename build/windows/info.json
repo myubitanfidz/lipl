@@ -6,9 +6,11 @@
 		"0000": {
 			"ProductVersion": "{{.Info.ProductVersion}}",
 			"CompanyName": "{{.Info.CompanyName}}",
-			"FileDescription": "{{.Info.ProductName}}",
+			"FileDescription": "HavenAMP",
+			"InternalName": "HavenAMP",
+			"OriginalFilename": "HavenAMP.exe",
 			"LegalCopyright": "{{.Info.Copyright}}",
-			"ProductName": "{{.Info.ProductName}}",
+			"ProductName": "HavenAMP",
 			"Comments": "{{.Info.Comments}}"
 		}
 	}

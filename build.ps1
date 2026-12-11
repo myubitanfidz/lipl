@@ -7,9 +7,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$verTag = "v" + ($Version -replace '^[vV]+', '')
 
 if (-not (Test-Path "go.mod") -or -not (Test-Path "wails.json")) {
-    throw "Jalankan build.ps1 dari folder root proyek lipl (tempat go.mod dan wails.json berada)."
+    throw "Jalankan build.ps1 dari folder root proyek HavenAMP (tempat go.mod dan wails.json berada)."
 }
 
 foreach ($tool in @("go", "wails", "npm")) {
@@ -18,9 +19,9 @@ foreach ($tool in @("go", "wails", "npm")) {
     }
 }
 
-$running = Get-Process -Name "lipl" -ErrorAction SilentlyContinue
+$running = Get-Process -Name "HavenAMP" -ErrorAction SilentlyContinue
 if ($running) {
-    throw "lipl.exe masih aktif di latar belakang. Tutup dulu lewat Keluar Aplikasi atau System Tray agar file executable dapat diperbarui."
+    throw "HavenAMP.exe masih aktif di latar belakang. Tutup dulu lewat Keluar Aplikasi atau System Tray agar file executable dapat diperbarui."
 }
 
 if (-not $SkipTests) {
@@ -33,7 +34,7 @@ if (-not $SkipTests) {
     Write-Host "[1/4] Melewati pengujian (-SkipTests aktif)." -ForegroundColor Yellow
 }
 
-Write-Host "[2/4] Membangun aplikasi utama lipl.exe (tanpa menghapus build\bin\runtime)..." -ForegroundColor Cyan
+Write-Host "[2/4] Membangun aplikasi utama HavenAMP.exe (tanpa menghapus build\bin\runtime)..." -ForegroundColor Cyan
 wails build -ldflags "-s -w"
 if ($LASTEXITCODE -ne 0) {
     throw "wails build gagal."
@@ -44,16 +45,16 @@ if (-not (Test-Path $outputDir)) {
     New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 }
 
-Write-Host "[3/4] Membangun helper UAC lipl-hosts.exe (tanpa jendela konsol)..." -ForegroundColor Cyan
-$hostsExe = Join-Path $outputDir "lipl-hosts.exe"
-go build -trimpath -ldflags "-s -w -H=windowsgui" -o $hostsExe ./cmd/lipl-hosts
+Write-Host "[3/4] Membangun helper UAC havenamp-hosts.exe (tanpa jendela konsol)..." -ForegroundColor Cyan
+$hostsExe = Join-Path $outputDir "havenamp-hosts.exe"
+go build -trimpath -ldflags "-s -w -H=windowsgui" -o $hostsExe ./cmd/havenamp-hosts
 if ($LASTEXITCODE -ne 0) {
-    throw "Kompilasi cmd/lipl-hosts gagal."
+    throw "Kompilasi cmd/havenamp-hosts gagal."
 }
 
-$mainExe = Join-Path $outputDir "lipl.exe"
+$mainExe = Join-Path $outputDir "HavenAMP.exe"
 if (-not (Test-Path $mainExe)) {
-    throw "Output utama build\bin\lipl.exe tidak ditemukan setelah wails build."
+    throw "Output utama build\bin\HavenAMP.exe tidak ditemukan setelah wails build."
 }
 
 $portableSubDirs = @(
@@ -81,20 +82,20 @@ if ($InitPortableLayout) {
 $mainSizeMB = [Math]::Round((Get-Item $mainExe).Length / 1MB, 2)
 $hostsSizeMB = [Math]::Round((Get-Item $hostsExe).Length / 1MB, 2)
 
-Write-Host "`nBuild produksi lipl v$Version selesai (folder build\bin\runtime tetap terjaga):" -ForegroundColor Green
+Write-Host "`nBuild produksi HavenAMP $verTag selesai (folder build\bin\runtime tetap terjaga):" -ForegroundColor Green
 Write-Host ("  - {0} ({1} MB)" -f $mainExe, $mainSizeMB)
 Write-Host ("  - {0} ({1} MB)" -f $hostsExe, $hostsSizeMB)
 
 if ($PackageRelease) {
-    $variant = if ($IncludeBinaries) { "full" } else { "lite" }
+    $variant = if ($IncludeBinaries) { "full" } else { "core" }
     $distDir = Join-Path (Get-Location).Path "dist"
     $stageDir = Join-Path (Get-Location).Path ("runtime\tmp\release-stage-" + [Guid]::NewGuid().ToString("N"))
-    $zipPath = Join-Path $distDir ("lipl-v{0}-windows-amd64-{1}.zip" -f $Version, $variant)
+    $zipPath = Join-Path $distDir ("HavenAMP-{0}-{1}-windows-amd64.zip" -f $verTag, $variant)
 
     New-Item -ItemType Directory -Path $distDir, $stageDir -Force | Out-Null
 
     try {
-        Write-Host "`nMengemas rilis portabel ($variant) ke $zipPath..." -ForegroundColor Cyan
+        Write-Host "`nMengemas rilis HavenAMP $verTag ($variant) ke $zipPath..." -ForegroundColor Cyan
         Copy-Item -Path $mainExe, $hostsExe -Destination $stageDir -Force
 
         foreach ($sub in $portableSubDirs) {
@@ -114,13 +115,13 @@ if ($PackageRelease) {
         }
 
         $readmeContent = @"
-lipl v$Version - Lingkungan Pengembangan Lokal Portabel (Windows x64)
-=====================================================================
+HavenAMP $verTag - Portable Local Web Server (Windows x64)
+============================================================
 
 Cara Menjalankan:
-1. Ekstrak seluruh isi arsip ini ke folder bebas (contoh: D:\lipl).
-2. Klik ganda lipl.exe.
-3. Jika menggunakan paket lite, tarik arsip ZIP resmi PHP NTS, Nginx, dan MySQL
+1. Ekstrak seluruh isi arsip ini ke folder bebas (contoh: C:\HavenAMP).
+2. Klik ganda HavenAMP.exe.
+3. Jika menggunakan paket core, tarik arsip ZIP resmi PHP NTS, Nginx, dan MySQL
    ke tab Modul & Versi (atau salin ke runtime\bin\).
 4. Buka tab Beranda, klik "Jalankan Setup Awal Otomatis", lalu klik "Start All".
 5. Buka tab Proyek, tarik folder Laravel/PHP dari drive mana saja untuk auto-vhost .test.
@@ -134,7 +135,7 @@ Cara Menjalankan:
         Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
 
         $zipSizeMB = [Math]::Round((Get-Item $zipPath).Length / 1MB, 2)
-        Write-Host ("Paket rilis berhasil dibuat: {0} ({1} MB)" -f $zipPath, $zipSizeMB) -ForegroundColor Green
+        Write-Host ("Paket rilis HavenAMP $verTag berhasil dibuat: {0} ({1} MB)" -f $zipPath, $zipSizeMB) -ForegroundColor Green
     } finally {
         if (Test-Path $stageDir) {
             Remove-Item -Path $stageDir -Recurse -Force

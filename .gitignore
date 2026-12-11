@@ -22,6 +22,4 @@ desktop.ini
 
 # Paket rilis portabel ZIP
 dist/
-release/v1.2.0/lipl-v1.2.0-windows-amd64.zip
-release/v1.3.0/lipl-v1.3.0-core-windows-amd64.zip
-release/v1.3.0/lipl-v1.3.0-full-windows-amd64.zip
+release/**/*.zip

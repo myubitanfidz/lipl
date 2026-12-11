@@ -1,10 +1,10 @@
-# lipl
+# HavenAMP
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?style=flat-square&logo=windows)
 ![Built With](https://img.shields.io/badge/Built%20With-Go%20%26%20Wails%20v2-00ADD8?style=flat-square&logo=go)
-![Release](https://img.shields.io/github/v/release/myubitanfidz/lipl?style=flat-square)
+![Release](https://img.shields.io/github/v/release/myubitanfidz/HavenAMP?style=flat-square)
 
-**lipl** adalah lingkungan pengembangan web lokal (*local web server*) yang **100% portabel** untuk Windows 11. Dibangun menggunakan Go, Wails v2, dan React TypeScript, `lipl` menyatukan Nginx, PHP, MySQL, dan Adminer dalam satu folder kerja mandiri tanpa mengubah Windows Registry maupun mengotori *Environment Variables* global sistem.
+**HavenAMP** adalah lingkungan pengembangan web lokal (*local web server*) yang **100% portabel** untuk Windows 11. Dibangun menggunakan Go, Wails v2, dan React TypeScript, `HavenAMP` menyatukan Nginx, PHP, MySQL, dan Adminer dalam satu folder kerja mandiri tanpa mengubah Windows Registry maupun mengotori *Environment Variables* global sistem.
 
 ---
 
@@ -13,7 +13,7 @@
 ### Manajemen Proyek & Laravel 1 Klik
 - **Buat Proyek Baru Terpadu:** Buat direktori proyek, virtual host domain lokal `.test`, dan database MySQL (`utf8mb4_unicode_ci`) dalam satu formulir.
 - **Scaffolding Laravel Otomatis:** Unduh dan kelola `composer.phar` secara portabel, jalankan `composer create-project laravel/laravel` dengan log progres real-time, atur *document root* Nginx ke `/public`, serta isi konfigurasi database di `.env` secara otomatis.
-- **Domain `.test` & Auto-SSL:** Pembuatan virtual host Nginx, pembaruan file `hosts` Windows (`lipl-hosts.exe`), dan sertifikat HTTPS lokal ECDSA x509 dengan instalasi Root CA satu klik.
+- **Domain `.test` & Auto-SSL:** Pembuatan virtual host Nginx, pembaruan file `hosts` Windows (`havenamp-hosts.exe`), dan sertifikat HTTPS lokal ECDSA x509 dengan instalasi Root CA satu klik.
 
 ### Alur Kerja Developer Tanpa Hambatan
 - **Terminal & VS Code per Proyek:** Buka Windows Terminal / PowerShell atau VS Code langsung di folder proyek dengan direktori biner `php`, `mysql`, dan `composer` otomatis disuntikkan ke `PATH` sesi tersebut.
@@ -29,12 +29,12 @@
 
 ## Struktur Direktori Portabel
 
-Seluruh komponen `lipl` tersimpan terisolasi di dalam satu folder utama (misalnya `C:\lipl`):
+Seluruh komponen `HavenAMP` tersimpan terisolasi di dalam satu folder utama (misalnya `C:\HavenAMP`):
 
 ```text
-lipl/
-├── lipl.exe            # Aplikasi desktop utama
-├── lipl-hosts.exe      # Utilitas sinkronisasi domain .test ke file hosts Windows
+HavenAMP/
+├── HavenAMP.exe        # Aplikasi desktop utama
+├── havenamp-hosts.exe  # Utilitas sinkronisasi domain .test ke file hosts Windows
 ├── runtime/
 │   ├── bin/            # Biner portabel (nginx, php, mysql, composer, cloudflared, ngrok)
 │   ├── etc/            # Konfigurasi vhost Nginx, sertifikat SSL, dan ngrok.yml
@@ -46,11 +46,11 @@ lipl/
 
 ## Cara Instalasi
 
-1. Unduh paket rilis terbaru dari halaman [GitHub Releases](https://github.com/myubitanfidz/lipl/releases):
-   - **`lipl-vX.X.X-full-windows-amd64.zip`**: Paket lengkap berisi aplikasi utama beserta seluruh biner runtime (`Nginx`, `PHP`, `MySQL`, `Adminer`). Cocok untuk instalasi pertama kali.
-   - **`lipl-vX.X.X-core-windows-amd64.zip`**: Paket ringan berisi `lipl.exe` dan `lipl-hosts.exe` saja. Cocok untuk memperbarui aplikasi tanpa mengunduh ulang runtime.
-2. Ekstrak arsip ZIP ke folder pilihan Anda (disarankan `C:\lipl`).
-3. Jalankan `lipl.exe`, nyalakan layanan dari halaman utama, lalu akses proyek melalui domain `.test` atau kelola database di `http://db.test`.
+1. Unduh paket rilis terbaru dari halaman [GitHub Releases](https://github.com/myubitanfidz/HavenAMP/releases):
+   - **`HavenAMP-vX.X.X-full-windows-amd64.zip`**: Paket lengkap berisi aplikasi utama beserta seluruh biner runtime (`Nginx`, `PHP`, `MySQL`, `Adminer`). Cocok untuk instalasi pertama kali.
+   - **`HavenAMP-vX.X.X-core-windows-amd64.zip`**: Paket ringan berisi `HavenAMP.exe` dan `havenamp-hosts.exe` saja. Cocok untuk memperbarui aplikasi tanpa mengunduh ulang runtime.
+2. Ekstrak arsip ZIP ke folder pilihan Anda (disarankan `C:\HavenAMP`).
+3. Jalankan `HavenAMP.exe`, nyalakan layanan dari halaman utama, lalu akses proyek melalui domain `.test` atau kelola database di `http://db.test`.
 
 ---
 
@@ -73,4 +73,4 @@ Set-Location ..
 wails build -clean
 ```
 
-Hasil kompilasi akan tersedia di `build/bin/lipl.exe`.
+Hasil kompilasi akan tersedia di `build/bin/HavenAMP.exe`.
