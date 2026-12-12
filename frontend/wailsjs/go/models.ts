@@ -982,6 +982,7 @@ export namespace updater {
 	    releaseNotes: string;
 	    publishedAt: string;
 	    updateAvailable: boolean;
+	    checksumsUrl?: string;
 	    assets: ReleaseAsset[];
 	
 	    static createFrom(source: any = {}) {
@@ -998,6 +999,7 @@ export namespace updater {
 	        this.releaseNotes = source["releaseNotes"];
 	        this.publishedAt = source["publishedAt"];
 	        this.updateAvailable = source["updateAvailable"];
+	        this.checksumsUrl = source["checksumsUrl"];
 	        this.assets = this.convertValues(source["assets"], ReleaseAsset);
 	    }
 	
