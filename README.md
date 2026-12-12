@@ -12,6 +12,17 @@ Lingkungan pengembangan web lokal portabel untuk Windows 11 berbasis Go, Wails v
 * **System Tray Windows:** Berjalan rapi di latar belakang dengan ikon HavenAMP di area *Show hidden icons*.
 * **Pembaruan Otomatis Aman:** Pemeriksaan rilis GitHub otomatis dengan verifikasi integritas SHA256 (*fail-closed*).
 
+## Keperluan & Syarat Sebelum Mengunduh
+
+Pastikan perangkat memenuhi syarat berikut sebelum mengunduh dan menjalankan HavenAMP:
+
+* **Sistem Operasi:** Windows 11 64-bit (`amd64`).
+* **Microsoft Edge WebView2 Runtime:** Sudah terpasang bawaan di sebagian besar Windows 11. Jika jendela aplikasi gagal tampil, pasang dari [halaman resmi Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+* **Microsoft Visual C++ Redistributable (x64):** Diperlukan agar biner runtime PHP dan MySQL berjalan tanpa error DLL (seperti `VCRUNTIME140.dll`). Unduh versi x64 terbaru dari [halaman resmi Microsoft Learn](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+* **Hak Akses Administrator (UAC):** Dibutuhkan saat mendaftarkan domain `.test` ke file `hosts` Windows dan saat memasang *HavenAMP Local Root CA* untuk Auto-SSL.
+* **Port Lokal Tidak Bentrok:** Hentikan layanan web lokal lain (seperti XAMPP, Laragon, WAMP, atau IIS) agar port bawaan `80`, `443`, dan `3306` dapat digunakan dengan lancar.
+* **Lokasi Instalasi & Ruang Disk:** Sediakan ruang kosong minimal ~500 MB untuk paket Full dan data proyek. Disarankan mengekstrak HavenAMP ke jalur pendek tanpa spasi, misalnya `C:\HavenAMP`.
+
 ## Perbedaan Paket Rilis: Core vs Full
 
 | Aspek | Paket Core (`*-core-windows-amd64.zip`) | Paket Full (`*-full-windows-amd64.zip`) |
@@ -48,7 +59,27 @@ HavenAMP tidak mengunci Anda pada satu versi runtime saja:
 
 ## Build Lokal
 
-Prasyarat: Go, Node.js, dan Wails CLI v2.
+Bagian ini hanya diperlukan jika Anda ingin mem-build HavenAMP dari *source code*. Pengguna biasa cukup mengunduh arsip siap pakai di halaman [GitHub Releases](https://github.com/myubitanfidz/HavenAMP/releases).
+
+### Prasyarat Build (Jika Belum Terpasang)
+
+1. **Go (disarankan versi stabil terbaru):** Unduh installer Windows (`.msi`) dari [go.dev/dl](https://go.dev/dl/) dan ikuti panduan di [go.dev/doc/install](https://go.dev/doc/install). Pastikan `%USERPROFILE%\go\bin` sudah masuk ke `PATH`.
+2. **Node.js (disarankan versi LTS):** Unduh installer Windows (`.msi`) dari [nodejs.org/en/download](https://nodejs.org/en/download) (sudah termasuk `npm`).
+3. **Wails CLI v2:** Setelah Go terpasang, buka ulang terminal lalu pasang lewat perintah berikut (lihat detail di [dokumentasi resmi Wails v2](https://v2.wails.io/docs/gettingstarted/installation/)):
+
+```powershell
+go install github.com/wailsapp/wails/v2/cmd/wails@latest
+```
+
+Verifikasi seluruh prasyarat (termasuk Go, npm, dan WebView2) sebelum build:
+
+```powershell
+go version
+node -v
+wails doctor
+```
+
+### Perintah Build
 
 ```powershell
 # Build biner lokal
@@ -59,3 +90,4 @@ Prasyarat: Go, Node.js, dan Wails CLI v2.
 
 # Kemas paket Full ZIP (memerlukan biner runtime di build\bin\runtime\bin)
 .\build.ps1 -Version "1.4.1" -PackageRelease -IncludeBinaries
+```
