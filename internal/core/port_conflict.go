@@ -402,23 +402,31 @@ func detectPortConflictsWithHooks(
         reserved[p] = true
     }
 
-    candidateSeed := make([]int, 0, len(defaultHTTPCandidates)+len(defaultHTTPSCandidates)+len(defaultMySQLCandidates)+len(defaultPHPCandidates))
-    candidateSeed = append(candidateSeed, defaultHTTPCandidates...)
-    if checkHTTPS {
-        candidateSeed = append(candidateSeed, defaultHTTPSCandidates...)
-    }
-    candidateSeed = append(candidateSeed, defaultMySQLCandidates...)
-    if len(phpWorkerPorts) > 0 {
-        candidateSeed = append(candidateSeed, defaultPHPCandidates...)
-    }
-    if missing := filterMissingPorts(candidateSeed, statusByPort); len(missing) > 0 {
-        candStatuses, err := inspect(missing)
-        if err != nil {
-            return nil, err
+    candidatesLoaded := false
+    ensureCandidatesLoaded := func() error {
+        if candidatesLoaded {
+            return nil
         }
-        for _, st := range candStatuses {
-            statusByPort[st.Port] = st
+        candidatesLoaded = true
+        candidateSeed := make([]int, 0, len(defaultHTTPCandidates)+len(defaultHTTPSCandidates)+len(defaultMySQLCandidates)+len(defaultPHPCandidates))
+        candidateSeed = append(candidateSeed, defaultHTTPCandidates...)
+        if checkHTTPS {
+            candidateSeed = append(candidateSeed, defaultHTTPSCandidates...)
         }
+        candidateSeed = append(candidateSeed, defaultMySQLCandidates...)
+        if len(phpWorkerPorts) > 0 {
+            candidateSeed = append(candidateSeed, defaultPHPCandidates...)
+        }
+        if missing := filterMissingPorts(candidateSeed, statusByPort); len(missing) > 0 {
+            candStatuses, err := inspect(missing)
+            if err != nil {
+                return err
+            }
+            for _, st := range candStatuses {
+                statusByPort[st.Port] = st
+            }
+        }
+        return nil
     }
 
     isPortInUse := makePortInUseChecker(statusByPort, ownPIDs, inspect)
@@ -460,6 +468,10 @@ func detectPortConflictsWithHooks(
             }
             statusByPort[item.port] = PortStatus{Port: item.port, InUse: false}
             continue
+        }
+
+        if err := ensureCandidatesLoaded(); err != nil {
+            return nil, err
         }
 
         suggested, err := FindNextAvailablePort(item.candidates, item.fallbackStart, reserved, isPortInUse)

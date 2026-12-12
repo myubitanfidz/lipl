@@ -21,6 +21,8 @@ import (
     "syscall"
     "time"
 
+    "golang.org/x/sys/windows"
+
     "havenamp/internal/core"
 )
 
@@ -127,10 +129,13 @@ type Manager struct {
     ngrokToken         string
     ngrokTokenMasked   string
     buildCmd           func(binary string, opts StartOptions) *exec.Cmd
-    binCacheMu         sync.Mutex
-    cachedBinPath      string
-    cachedMissUntil    time.Time
-    cachedNgrokBinPath string
+    binCacheMu           sync.RWMutex
+    cachedBinPath        string
+    cachedBinUTF16       *uint16
+    cachedMissUntil      time.Time
+    cachedNgrokBinPath   string
+    cachedNgrokBinUTF16  *uint16
+    cachedNgrokMissUntil time.Time
     cbMu               sync.RWMutex
     onStatusChange     func(Status)
     onDownloadProg     func(DownloadProgress)
@@ -328,15 +333,24 @@ func (m *Manager) ManagedBinaryPath() string {
     return filepath.Join(m.binDir, "cloudflared", "cloudflared.exe")
 }
 
+func fastFileExistsUTF16(ptr *uint16) bool {
+    if ptr == nil {
+        return false
+    }
+    attrs, err := windows.GetFileAttributes(ptr)
+    return err == nil && attrs != windows.INVALID_FILE_ATTRIBUTES && (attrs&windows.FILE_ATTRIBUTE_DIRECTORY) == 0
+}
+
 // FindBinary mencari cloudflared.exe di direktori portabel runtime/bin lalu jatuh ke PATH sistem.
 // Hasil pencarian di-cache agar polling status berkala tidak memindai seluruh direktori PATH berulang kali.
 func (m *Manager) FindBinary() string {
-    m.binCacheMu.Lock()
+    m.binCacheMu.RLock()
     cached := m.cachedBinPath
+    cachedUTF16 := m.cachedBinUTF16
     missUntil := m.cachedMissUntil
-    m.binCacheMu.Unlock()
+    m.binCacheMu.RUnlock()
 
-    if cached != "" && fileExists(cached) {
+    if cached != "" && fastFileExistsUTF16(cachedUTF16) {
         return cached
     }
 
@@ -362,14 +376,20 @@ func (m *Manager) FindBinary() string {
 
     m.binCacheMu.Lock()
     m.cachedBinPath = ""
+    m.cachedBinUTF16 = nil
     m.cachedMissUntil = time.Now().Add(binaryMissCacheTTL)
     m.binCacheMu.Unlock()
     return ""
 }
 
 func (m *Manager) setCachedBinary(path string) {
+    var utf16Ptr *uint16
+    if path != "" {
+        utf16Ptr, _ = windows.UTF16PtrFromString(path)
+    }
     m.binCacheMu.Lock()
     m.cachedBinPath = path
+    m.cachedBinUTF16 = utf16Ptr
     m.cachedMissUntil = time.Time{}
     m.binCacheMu.Unlock()
 }
@@ -382,12 +402,17 @@ func (m *Manager) ManagedNgrokBinaryPath() string {
 // FindNgrokBinary mencari ngrok.exe khusus di direktori portabel runtime/bin tanpa menyentuh PATH sistem
 // agar tidak pernah bentrok dengan instalasi ngrok global versi lama atau mengotori direktori pengguna.
 func (m *Manager) FindNgrokBinary() string {
-    m.binCacheMu.Lock()
+    m.binCacheMu.RLock()
     cached := m.cachedNgrokBinPath
-    m.binCacheMu.Unlock()
+    cachedUTF16 := m.cachedNgrokBinUTF16
+    missUntil := m.cachedNgrokMissUntil
+    m.binCacheMu.RUnlock()
 
-    if cached != "" && fileExists(cached) {
+    if cached != "" && fastFileExistsUTF16(cachedUTF16) {
         return cached
+    }
+    if cached == "" && time.Now().Before(missUntil) {
+        return ""
     }
 
     candidates := []string{
@@ -401,13 +426,23 @@ func (m *Manager) FindNgrokBinary() string {
         }
     }
 
-    m.setCachedNgrokBinary("")
+    m.binCacheMu.Lock()
+    m.cachedNgrokBinPath = ""
+    m.cachedNgrokBinUTF16 = nil
+    m.cachedNgrokMissUntil = time.Now().Add(binaryMissCacheTTL)
+    m.binCacheMu.Unlock()
     return ""
 }
 
 func (m *Manager) setCachedNgrokBinary(path string) {
+    var utf16Ptr *uint16
+    if path != "" {
+        utf16Ptr, _ = windows.UTF16PtrFromString(path)
+    }
     m.binCacheMu.Lock()
     m.cachedNgrokBinPath = path
+    m.cachedNgrokBinUTF16 = utf16Ptr
+    m.cachedNgrokMissUntil = time.Time{}
     m.binCacheMu.Unlock()
 }
 
@@ -1064,10 +1099,13 @@ func (m *Manager) Stop(projectID string) error {
         killErr = entry.cmd.Process.Kill()
     }
 
+    timer := time.NewTimer(defaultStopTimeout)
+    defer timer.Stop()
+
     select {
     case <-done:
         return nil
-    case <-time.After(defaultStopTimeout):
+    case <-timer.C:
         if killErr != nil {
             return fmt.Errorf("gagal menghentikan tunnel proyek %q (PID %d): %w", projectID, pid, killErr)
         }
@@ -1075,7 +1113,7 @@ func (m *Manager) Stop(projectID string) error {
     }
 }
 
-// StopAll menghentikan seluruh sesi Quick Tunnel yang sedang berjalan.
+// StopAll menghentikan seluruh sesi Quick Tunnel yang sedang berjalan secara paralel.
 func (m *Manager) StopAll() error {
     m.mu.Lock()
     ids := make([]string, 0, len(m.tunnels))
@@ -1084,12 +1122,23 @@ func (m *Manager) StopAll() error {
     }
     m.mu.Unlock()
 
-    var errs []error
-    for _, id := range ids {
-        if err := m.Stop(id); err != nil {
-            errs = append(errs, err)
-        }
+    if len(ids) == 0 {
+        return nil
     }
+    if len(ids) == 1 {
+        return m.Stop(ids[0])
+    }
+
+    errs := make([]error, len(ids))
+    var wg sync.WaitGroup
+    for i, id := range ids {
+        wg.Add(1)
+        go func(idx int, projectID string) {
+            defer wg.Done()
+            errs[idx] = m.Stop(projectID)
+        }(i, id)
+    }
+    wg.Wait()
     return errors.Join(errs...)
 }
 
@@ -1115,8 +1164,10 @@ func (m *Manager) drainOutput(
         if redactToken != "" && strings.Contains(line, redactToken) {
             line = strings.ReplaceAll(line, redactToken, "[REDACTED]")
         }
-        if curToken := m.currentNgrokToken(); curToken != "" && curToken != redactToken && strings.Contains(line, curToken) {
-            line = strings.ReplaceAll(line, curToken, "[REDACTED]")
+        if entry.info.Provider == ProviderNgrok {
+            if curToken := m.currentNgrokToken(); curToken != "" && curToken != redactToken && strings.Contains(line, curToken) {
+                line = strings.ReplaceAll(line, curToken, "[REDACTED]")
+            }
         }
 
         if logFile != nil {

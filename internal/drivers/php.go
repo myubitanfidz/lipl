@@ -301,8 +301,28 @@ func (d *PHPDriver) healDeadWorkers(states map[int]*workerHealState, now time.Ti
 func (d *PHPDriver) healDeadWorkersWithStop(stopCh <-chan struct{}, states map[int]*workerHealState, now time.Time) {
     ports := d.WorkerPorts()
     inspect := d.inspectPort
+
+    // Ketika memakai scanner OS bawaan, kumpulkan seluruh port worker mati lalu pindai sekali saja.
+    var batchedPorts map[int]core.PortStatus
     if inspect == nil {
-        inspect = core.InspectPort
+        var deadPorts []int
+        for idx, port := range ports {
+            st := states[idx]
+            if st != nil && (st.restartCount >= maxConsecutiveRestarts || (!st.nextRetryAt.IsZero() && now.Before(st.nextRetryAt))) {
+                continue
+            }
+            if !d.pm.Status(workerProcessID(idx)).Running {
+                deadPorts = append(deadPorts, port)
+            }
+        }
+        if len(deadPorts) > 0 {
+            if statuses, err := core.InspectPorts(deadPorts); err == nil {
+                batchedPorts = make(map[int]core.PortStatus, len(statuses))
+                for _, s := range statuses {
+                    batchedPorts[s.Port] = s
+                }
+            }
+        }
     }
 
     for idx, port := range ports {
@@ -334,7 +354,17 @@ func (d *PHPDriver) healDeadWorkersWithStop(stopCh <-chan struct{}, states map[i
             continue
         }
 
-        portStatus, err := inspect(port)
+        var (
+            portStatus core.PortStatus
+            err        error
+        )
+        if batchedPorts != nil {
+            portStatus = batchedPorts[port]
+        } else if inspect != nil {
+            portStatus, err = inspect(port)
+        } else {
+            portStatus, err = core.InspectPort(port)
+        }
         if isChannelClosed(stopCh) {
             return
         }

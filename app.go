@@ -181,17 +181,16 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+    a.quitting.Store(true)
+    a.CancelProjectCreate()
+
     a.stateMu.Lock()
     tray := a.tray
     a.tray = nil
-    shareMgr := a.shareMgr
     a.stateMu.Unlock()
 
     if tray != nil {
         tray.Close()
-    }
-    if shareMgr != nil {
-        _ = shareMgr.StopAll()
     }
 
     _, _ = a.StopAllServices()
@@ -569,6 +568,7 @@ func (a *App) StartAllServices() (ActionResult, error) {
 
     startedFlags := make([]bool, len(ordered))
     slotWarnings := make([]string, len(ordered))
+    slotErrs := make([]error, len(ordered))
 
     var wg sync.WaitGroup
     wg.Add(len(ordered))
@@ -580,7 +580,7 @@ func (a *App) StartAllServices() (ActionResult, error) {
                 return
             }
             if err := d.Start(); err != nil {
-                a.emitPortConflictIfAny(err)
+                slotErrs[idx] = err
                 slotWarnings[idx] = fmt.Sprintf("%s gagal menyala: %v", d.DisplayName(), err)
                 return
             }
@@ -588,6 +588,7 @@ func (a *App) StartAllServices() (ActionResult, error) {
         }(i, drv)
     }
     wg.Wait()
+    a.emitPortConflicts(slotErrs...)
 
     warnings := make([]string, 0, len(ordered))
     startedCount := 0
@@ -877,11 +878,25 @@ func (a *App) ownServicePIDs(nginx *drivers.NginxDriver, php *drivers.PHPDriver,
 }
 
 func (a *App) emitPortConflictIfAny(err error) {
-    if err == nil {
-        return
+    a.emitPortConflicts(err)
+}
+
+func (a *App) emitPortConflicts(errs ...error) {
+    var infos []core.PortConflictInfo
+    needSuggest := false
+    for _, err := range errs {
+        if err == nil {
+            continue
+        }
+        var pce *core.PortConflictError
+        if errors.As(err, &pce) {
+            infos = append(infos, pce.Info)
+            if pce.Info.SuggestedPort == 0 {
+                needSuggest = true
+            }
+        }
     }
-    var pce *core.PortConflictError
-    if !errors.As(err, &pce) {
+    if len(infos) == 0 {
         return
     }
     a.stateMu.RLock()

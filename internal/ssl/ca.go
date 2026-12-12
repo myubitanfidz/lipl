@@ -49,6 +49,7 @@ type Status struct {
 // secara native menggunakan crypto/x509 tanpa dependensi OpenSSL atau mkcert.
 type Manager struct {
     sslDir         string
+    certMu         sync.Mutex
     trustMu        sync.Mutex
     trustCached    bool
     trustValue     bool
@@ -135,6 +136,12 @@ func (m *Manager) IsRootCATrusted() bool {
 // EnsureRootCA memuat Root CA yang sudah ada atau mencetak pasangan Root CA baru
 // bila belum tersedia atau mendekati masa kedaluwarsa.
 func (m *Manager) EnsureRootCA() (CertPair, error) {
+    m.certMu.Lock()
+    defer m.certMu.Unlock()
+    return m.ensureRootCALocked()
+}
+
+func (m *Manager) ensureRootCALocked() (CertPair, error) {
     pair := CertPair{
         CertPath: m.RootCertPath(),
         KeyPath:  m.RootKeyPath(),
@@ -196,7 +203,10 @@ func (m *Manager) EnsureDomainCert(domain string) (CertPair, error) {
         return CertPair{}, fmt.Errorf("domain %q tidak valid untuk pembuatan sertifikat SSL", domain)
     }
 
-    rootPair, err := m.EnsureRootCA()
+    m.certMu.Lock()
+    defer m.certMu.Unlock()
+
+    rootPair, err := m.ensureRootCALocked()
     if err != nil {
         return CertPair{}, err
     }
@@ -329,10 +339,21 @@ func randomSerialNumber() (*big.Int, error) {
 }
 
 func writeFileAtomic(targetPath string, content []byte, perm os.FileMode) error {
-    tmpPath := targetPath + ".tmp"
-    if err := os.WriteFile(tmpPath, content, perm); err != nil {
+    tmpFile, err := os.CreateTemp(filepath.Dir(targetPath), ".ssl-*.tmp")
+    if err != nil {
         return err
     }
+    tmpPath := tmpFile.Name()
+    if _, err := tmpFile.Write(content); err != nil {
+        _ = tmpFile.Close()
+        _ = os.Remove(tmpPath)
+        return err
+    }
+    if err := tmpFile.Close(); err != nil {
+        _ = os.Remove(tmpPath)
+        return err
+    }
+    _ = os.Chmod(tmpPath, perm)
     if err := os.Rename(tmpPath, targetPath); err != nil {
         _ = os.Remove(tmpPath)
         return err

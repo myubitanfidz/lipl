@@ -28,6 +28,7 @@ const (
     wmNull          = 0x0000
     wmDestroy       = 0x0002
     wmClose         = 0x0010
+    wmCancelMode    = 0x001F
     wmContextMenu   = 0x007B
     wmLButtonUp     = 0x0202
     wmLButtonDblClk = 0x0203
@@ -209,9 +210,8 @@ func StartTray(cfg TrayConfig) (*Tray, error) {
 // UpdateTooltip memperbarui teks tooltip ikon tray saat status layanan berubah.
 func (t *Tray) UpdateTooltip(text string) error {
     t.mu.Lock()
-    defer t.mu.Unlock()
-
     if t.closed || t.hwnd == 0 {
+        t.mu.Unlock()
         return nil
     }
 
@@ -219,8 +219,10 @@ func (t *Tray) UpdateTooltip(text string) error {
     nid.UFlags = nifTip
     copyUTF16(nid.SzTip[:], text)
     t.nid.SzTip = nid.SzTip
+    t.mu.Unlock()
 
     ret, _, callErr := procShellNotifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+    runtime.KeepAlive(&nid)
     if ret == 0 {
         return fmt.Errorf("gagal memperbarui tooltip System Tray: %w", callErr)
     }
@@ -240,12 +242,15 @@ func (t *Tray) Close() {
         t.mu.Unlock()
 
         if hwnd != 0 {
+            _, _, _ = procPostMessage.Call(uintptr(hwnd), wmCancelMode, 0, 0)
             _, _, _ = procPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
         }
 
+        timer := time.NewTimer(trayCloseTimeout)
+        defer timer.Stop()
         select {
         case <-t.done:
-        case <-time.After(trayCloseTimeout):
+        case <-timer.C:
         }
     })
 }
@@ -292,6 +297,7 @@ func (t *Tray) runMessageLoop(readyCh chan<- error) {
         uintptr(t.hInstance),
         0,
     )
+    runtime.KeepAlive(titlePtr)
     if hwndRaw == 0 {
         readyCh <- fmt.Errorf("CreateWindowExW gagal: %w", createErr)
         return
@@ -302,6 +308,7 @@ func (t *Tray) runMessageLoop(readyCh chan<- error) {
 
     taskbarPtr, _ := syscall.UTF16PtrFromString("TaskbarCreated")
     taskbarMsg, _, _ := procRegisterWindowMessage.Call(uintptr(unsafe.Pointer(taskbarPtr)))
+    runtime.KeepAlive(taskbarPtr)
 
     nid := notifyIconDataW{
         CbSize:           uint32(unsafe.Sizeof(notifyIconDataW{})),
@@ -595,6 +602,7 @@ func loadTrayIconFromICOBytes(data []byte) (syscall.Handle, bool) {
         uintptr(cy),
         lrDefaultColor,
     )
+    runtime.KeepAlive(frame)
     if h == 0 {
         return 0, false
     }
@@ -618,6 +626,7 @@ func loadTrayIcon(hInst syscall.Handle, iconData []byte, iconPath string) (sysca
                     uintptr(cy),
                     lrLoadFromFile,
                 )
+                runtime.KeepAlive(ptr)
                 if h != 0 {
                     return syscall.Handle(h), true
                 }
@@ -649,6 +658,7 @@ func appendMenuItem(menu uintptr, id uint32, label string) {
         return
     }
     _, _, _ = procAppendMenu.Call(menu, mfString, uintptr(id), uintptr(unsafe.Pointer(ptr)))
+    runtime.KeepAlive(ptr)
 }
 
 func appendMenuSeparator(menu uintptr) {

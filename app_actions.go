@@ -305,7 +305,7 @@ func (a *App) TrustLocalRootCA() (ssl.Status, error) {
     if err != nil {
         return ssl.Status{}, err
     }
-    helperPath := findHostsHelperPath(binDir)
+    helperPath := a.cachedHostsHelperPath(binDir)
     if helperPath == "" {
         return ssl.Status{}, errors.New("havenamp-hosts.exe tidak ditemukan; bangun ulang dengan build.ps1")
     }
@@ -705,7 +705,7 @@ func (a *App) OpenAdminer() (ActionResult, error) {
     }
 
     needHostsSync := !vhost.HasManagedDomain(vhost.DefaultWindowsHostsPath, vhost.DefaultAdminerDomain)
-    helperPath := findHostsHelperPath(paths.BinDir)
+    helperPath := a.cachedHostsHelperPath(paths.BinDir)
     domains := collectManagedDomains(registry, paths)
 
     if needHostsSync {
@@ -855,21 +855,22 @@ func (a *App) OpenTerminal() error {
         cmd.Dir = workDir
     }
     cmd.Env = env
-    return cmd.Start()
+    if err := cmd.Start(); err != nil {
+        return err
+    }
+    go func() {
+        _ = cmd.Wait()
+    }()
+    return nil
 }
 
 // GetDatabaseInfo mengembalikan ringkasan layanan MySQL dan ketersediaan Adminer.
 func (a *App) GetDatabaseInfo() (DatabaseOverview, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return DatabaseOverview{}, err
     }
-    mysql := a.mysql
-    cfg := a.cfg
-    paths := a.paths
-    a.stateMu.RUnlock()
+    mysql, cfg, paths := s.mysql, s.cfg, s.paths
 
     adminerDir := adminerDirForPaths(paths)
     adminerPath := filepath.Join(adminerDir, "adminer.php")
@@ -1221,12 +1222,26 @@ func syncVHostsAndHosts(
 }
 
 func (a *App) findLogSource(sourceID string) (LogSource, bool) {
-    for _, src := range a.GetLogSources() {
-        if src.ID == sourceID {
-            return src, true
-        }
+    a.stateMu.RLock()
+    logsDir := a.paths.LogsDir
+    a.stateMu.RUnlock()
+
+    switch sourceID {
+    case "nginx-error":
+        return LogSource{ID: sourceID, Label: "Nginx Error", Path: filepath.Join(logsDir, "nginx-error.log")}, true
+    case "nginx-access":
+        return LogSource{ID: sourceID, Label: "Nginx Access", Path: filepath.Join(logsDir, "nginx-access.log")}, true
+    case "php-cgi":
+        return LogSource{ID: sourceID, Label: "PHP-CGI", Path: filepath.Join(logsDir, "php-cgi.log")}, true
+    case "mysql-error":
+        return LogSource{ID: sourceID, Label: "MySQL Error", Path: filepath.Join(logsDir, "mysql-error.log")}, true
+    case "cloudflared":
+        return LogSource{ID: sourceID, Label: "Cloudflare Tunnel", Path: filepath.Join(logsDir, "cloudflared.log")}, true
+    case "ngrok":
+        return LogSource{ID: sourceID, Label: "ngrok Tunnel", Path: filepath.Join(logsDir, "ngrok.log")}, true
+    default:
+        return LogSource{}, false
     }
-    return LogSource{}, false
 }
 
 func formatHTTPURL(domain string, httpPort int) string {
@@ -1241,7 +1256,14 @@ func openURL(ctx context.Context, url string) error {
         wailsRuntime.BrowserOpenURL(ctx, url)
         return nil
     }
-    return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+    cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+    if err := cmd.Start(); err != nil {
+        return err
+    }
+    go func() {
+        _ = cmd.Wait()
+    }()
+    return nil
 }
 
 // GetAppVersion mengembalikan versi aplikasi HavenAMP yang tersemat saat build.

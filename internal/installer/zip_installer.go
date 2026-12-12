@@ -684,7 +684,7 @@ func shouldSkipFile(kind PackageKind, relSlashPath string) bool {
 func safeJoin(baseDir string, relSlashPath string) (string, error) {
     target := filepath.Join(baseDir, filepath.FromSlash(relSlashPath))
     rel, err := filepath.Rel(baseDir, target)
-    if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+    if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
         return "", fmt.Errorf("path ekstraksi %q keluar dari direktori staging", relSlashPath)
     }
     return target, nil

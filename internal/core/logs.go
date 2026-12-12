@@ -9,7 +9,9 @@ import (
     "slices"
     "strings"
     "sync"
-    "time"
+    "unsafe"
+
+    "golang.org/x/sys/windows"
 )
 
 const (
@@ -24,15 +26,25 @@ type logTailCacheKey struct {
 }
 
 type logTailCacheEntry struct {
-    size    int64
-    modTime time.Time
-    lines   []string
+    utf16Path *uint16
+    size      int64
+    lastWrite windows.Filetime
+    lines     []string
 }
 
 var (
     logTailCacheMu sync.RWMutex
     logTailCache   = make(map[logTailCacheKey]logTailCacheEntry)
 )
+
+func statLogFileMeta(utf16Path *uint16) (int64, windows.Filetime, error) {
+    var data windows.Win32FileAttributeData
+    if err := windows.GetFileAttributesEx(utf16Path, windows.GetFileExInfoStandard, (*byte)(unsafe.Pointer(&data))); err != nil {
+        return 0, windows.Filetime{}, err
+    }
+    size := int64(data.FileSizeHigh)<<32 | int64(data.FileSizeLow)
+    return size, data.LastWriteTime, nil
+}
 
 // ReadLogTail membaca sejumlah baris terakhir dari file log secara aman.
 // Jika file belum ada, fungsi mengembalikan slice kosong tanpa error.
@@ -45,25 +57,44 @@ func ReadLogTail(filePath string, maxLines int) ([]string, error) {
     }
 
     cleanPath := filepath.Clean(filePath)
-    statInfo, err := os.Stat(cleanPath)
+    key := logTailCacheKey{path: cleanPath, maxLines: maxLines}
+
+    logTailCacheMu.RLock()
+    cached, hit := logTailCache[key]
+    logTailCacheMu.RUnlock()
+
+    if hit && cached.utf16Path != nil {
+        size, lastWrite, err := statLogFileMeta(cached.utf16Path)
+        if err == nil {
+            if size == 0 {
+                invalidateLogTailCache(cleanPath)
+                return []string{}, nil
+            }
+            if size == cached.size && lastWrite == cached.lastWrite {
+                return slices.Clone(cached.lines), nil
+            }
+        } else if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
+            invalidateLogTailCache(cleanPath)
+            return []string{}, nil
+        }
+    }
+
+    utf16Path, err := windows.UTF16PtrFromString(cleanPath)
     if err != nil {
-        if errors.Is(err, os.ErrNotExist) {
+        return nil, fmt.Errorf("path file log tidak valid %s: %w", filePath, err)
+    }
+
+    size, lastWrite, err := statLogFileMeta(utf16Path)
+    if err != nil {
+        if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
             invalidateLogTailCache(cleanPath)
             return []string{}, nil
         }
         return nil, fmt.Errorf("gagal memeriksa ukuran log %s: %w", filePath, err)
     }
-    if statInfo.Size() == 0 {
+    if size == 0 {
         invalidateLogTailCache(cleanPath)
         return []string{}, nil
-    }
-
-    key := logTailCacheKey{path: cleanPath, maxLines: maxLines}
-    logTailCacheMu.RLock()
-    cached, hit := logTailCache[key]
-    logTailCacheMu.RUnlock()
-    if hit && cached.size == statInfo.Size() && cached.modTime.Equal(statInfo.ModTime()) {
-        return slices.Clone(cached.lines), nil
     }
 
     file, err := os.Open(cleanPath)
@@ -78,17 +109,6 @@ func ReadLogTail(filePath string, maxLines int) ([]string, error) {
         _ = file.Close()
     }()
 
-    info, err := file.Stat()
-    if err != nil {
-        return nil, fmt.Errorf("gagal memeriksa ukuran log %s: %w", filePath, err)
-    }
-
-    size := info.Size()
-    if size == 0 {
-        invalidateLogTailCache(cleanPath)
-        return []string{}, nil
-    }
-
     startOffset := int64(0)
     truncatedHead := false
     if size > maxLogReadBytes {
@@ -100,7 +120,7 @@ func ReadLogTail(filePath string, maxLines int) ([]string, error) {
         return nil, fmt.Errorf("gagal memposisikan pembacaan log %s: %w", filePath, err)
     }
 
-    raw, err := io.ReadAll(file)
+    raw, err := io.ReadAll(io.LimitReader(file, maxLogReadBytes))
     if err != nil {
         return nil, fmt.Errorf("gagal membaca isi log %s: %w", filePath, err)
     }
@@ -108,7 +128,7 @@ func ReadLogTail(filePath string, maxLines int) ([]string, error) {
     text := strings.ReplaceAll(string(raw), "\r\n", "\n")
     text = strings.TrimRight(text, "\n")
     if text == "" {
-        storeLogTailCache(key, size, info.ModTime(), []string{})
+        storeLogTailCache(key, utf16Path, size, lastWrite, []string{})
         return []string{}, nil
     }
 
@@ -127,7 +147,7 @@ func ReadLogTail(filePath string, maxLines int) ([]string, error) {
         cloned[i] = strings.Clone(line)
     }
 
-    storeLogTailCache(key, size, info.ModTime(), cloned)
+    storeLogTailCache(key, utf16Path, size, lastWrite, cloned)
     return slices.Clone(cloned), nil
 }
 
@@ -149,15 +169,16 @@ func ClearLogFile(filePath string) error {
     return nil
 }
 
-func storeLogTailCache(key logTailCacheKey, size int64, modTime time.Time, lines []string) {
+func storeLogTailCache(key logTailCacheKey, utf16Path *uint16, size int64, lastWrite windows.Filetime, lines []string) {
     logTailCacheMu.Lock()
     if len(logTailCache) >= maxLogTailCacheSize {
         clear(logTailCache)
     }
     logTailCache[key] = logTailCacheEntry{
-        size:    size,
-        modTime: modTime,
-        lines:   lines,
+        utf16Path: utf16Path,
+        size:      size,
+        lastWrite: lastWrite,
+        lines:     lines,
     }
     logTailCacheMu.Unlock()
 }

@@ -236,7 +236,7 @@ func (a *App) RunHealthCheck() (setup.HealthReport, error) {
         PHP:         s.php,
         MySQL:       s.mysql,
         SSLMgr:      s.sslMgr,
-        HelperPath:  findHostsHelperPath(s.paths.BinDir),
+        HelperPath:  a.cachedHostsHelperPath(s.paths.BinDir),
     }
     return setup.RunHealthCheck(in), nil
 }

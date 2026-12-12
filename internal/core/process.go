@@ -167,7 +167,7 @@ func (m *ProcessManager) Start(spec ProcessSpec) (ProcessInfo, error) {
     }
     if err := m.pidStore.Set(record); err != nil {
         _ = KillProcessTree(pid)
-        _ = cmd.Wait()
+        waitCmdWithTimeout(cmd, 3*time.Second)
         closeQuietly(logFile)
         return ProcessInfo{}, fmt.Errorf("gagal mencatat PID proses %q: %w", spec.ID, err)
     }
@@ -309,7 +309,7 @@ func (m *ProcessManager) StartBatch(specs []ProcessSpec) ([]ProcessInfo, error) 
                 continue
             }
             _ = KillProcessTree(proc.pid)
-            _ = proc.cmd.Wait()
+            waitCmdWithTimeout(proc.cmd, 3*time.Second)
             closeQuietly(proc.logFile)
         }
     }
@@ -701,5 +701,22 @@ func openLogFile(logPath string) (*os.File, error) {
 func closeQuietly(file *os.File) {
     if file != nil {
         _ = file.Close()
+    }
+}
+
+func waitCmdWithTimeout(cmd *exec.Cmd, timeout time.Duration) {
+    if cmd == nil || cmd.Process == nil {
+        return
+    }
+    done := make(chan struct{})
+    go func() {
+        _ = cmd.Wait()
+        close(done)
+    }()
+    timer := time.NewTimer(timeout)
+    defer timer.Stop()
+    select {
+    case <-done:
+    case <-timer.C:
     }
 }
