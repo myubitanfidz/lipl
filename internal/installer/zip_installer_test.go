@@ -2,6 +2,7 @@ package installer
 
 import (
     "archive/zip"
+    "errors"
     "os"
     "path/filepath"
     "strings"
@@ -210,5 +211,159 @@ func TestInstallZipEnforcesExtractionSizeLimits(t *testing.T) {
         TmpDir:  stageTmp,
     }); err == nil {
         t.Fatalf("InstallZip seharusnya menolak arsip yang melebihi batas total ekstraksi")
+    }
+}
+
+func TestInstallAdminerDirectAndZipPreservesExistingAssets(t *testing.T) {
+    tmp := t.TempDir()
+    binDir := filepath.Join(tmp, "bin")
+    stageTmp := filepath.Join(tmp, "tmp")
+
+    adminerDir := filepath.Join(binDir, "adminer")
+    if err := os.MkdirAll(adminerDir, 0o755); err != nil {
+        t.Fatalf("gagal membuat folder adminer: %v", err)
+    }
+    if err := os.WriteFile(filepath.Join(adminerDir, "index.php"), []byte("<?php // CUSTOM_INDEX\n"), 0o644); err != nil {
+        t.Fatalf("gagal menulis index.php lama: %v", err)
+    }
+    if err := os.WriteFile(filepath.Join(adminerDir, "adminer.css"), []byte("body{}"), 0o644); err != nil {
+        t.Fatalf("gagal menulis adminer.css lama: %v", err)
+    }
+
+    // 1. Pasang langsung file .php
+    srcPHP := filepath.Join(tmp, "adminer-5.2.1.php")
+    if err := os.WriteFile(srcPHP, []byte("<?php\n// Adminer 5.2.1\necho 'ok';\n"), 0o644); err != nil {
+        t.Fatalf("gagal menulis adminer.php uji: %v", err)
+    }
+
+    info, err := InspectZip(srcPHP)
+    if err != nil {
+        t.Fatalf("InspectZip adminer.php gagal: %v", err)
+    }
+    if info.Kind != KindAdminer || info.VersionName != "adminer-5.2.1" || info.KeptFiles != 1 {
+        t.Fatalf("hasil InspectZip adminer.php tidak sesuai: %+v", info)
+    }
+
+    res, err := InstallZip(InstallOptions{
+        ZipPath: srcPHP,
+        BinDir:  binDir,
+        TmpDir:  stageTmp,
+    })
+    if err != nil {
+        t.Fatalf("InstallZip adminer.php gagal: %v", err)
+    }
+    if res.Kind != KindAdminer || res.TargetDir != adminerDir {
+        t.Fatalf("hasil InstallZip adminer.php tidak sesuai: %+v", res)
+    }
+
+    installed, err := os.ReadFile(filepath.Join(adminerDir, "adminer.php"))
+    if err != nil || !strings.Contains(string(installed), "Adminer 5.2.1") {
+        t.Fatalf("adminer.php tidak terpasang dengan benar: %q (%v)", string(installed), err)
+    }
+    if idxRaw, err := os.ReadFile(filepath.Join(adminerDir, "index.php")); err != nil || string(idxRaw) != "<?php // CUSTOM_INDEX\n" {
+        t.Fatalf("index.php pengguna seharusnya tetap terjaga: %q (%v)", string(idxRaw), err)
+    }
+    if !fileExists(filepath.Join(adminerDir, "adminer.css")) {
+        t.Fatalf("adminer.css seharusnya tetap terjaga")
+    }
+
+    // 2. Pasang dari arsip .zip yang berisi adminer.php
+    adminerZip := filepath.Join(tmp, "adminer-4.8.1.zip")
+    createTestZip(t, adminerZip, map[string]string{
+        "adminer-4.8.1/adminer.php": "<?\n// Short tag Adminer 4.8.1\n",
+        "adminer-4.8.1/README.txt":  "skip",
+    })
+    zipRes, err := InstallZip(InstallOptions{
+        ZipPath: adminerZip,
+        BinDir:  binDir,
+        TmpDir:  stageTmp,
+    })
+    if err != nil {
+        t.Fatalf("InstallZip adminer.zip gagal: %v", err)
+    }
+    if zipRes.Kind != KindAdminer || zipRes.KeptFiles != 1 {
+        t.Fatalf("hasil InstallZip adminer.zip tidak sesuai: %+v", zipRes)
+    }
+    installedZip, err := os.ReadFile(filepath.Join(adminerDir, "adminer.php"))
+    if err != nil || !strings.Contains(string(installedZip), "Short tag Adminer 4.8.1") {
+        t.Fatalf("adminer.php dari ZIP tidak terpasang: %q (%v)", string(installedZip), err)
+    }
+}
+
+func TestInstallAdminerRejectsInvalidContentEmptyAndOversized(t *testing.T) {
+    origMax := maxAdminerFileBytes
+    t.Cleanup(func() {
+        maxAdminerFileBytes = origMax
+    })
+
+    tmp := t.TempDir()
+    binDir := filepath.Join(tmp, "bin")
+    stageTmp := filepath.Join(tmp, "tmp")
+
+    emptyPHP := filepath.Join(tmp, "adminer-empty.php")
+    if err := os.WriteFile(emptyPHP, []byte("   \n\t "), 0o644); err != nil {
+        t.Fatalf("gagal menulis file kosong: %v", err)
+    }
+    if _, err := InspectZip(emptyPHP); err == nil {
+        t.Fatalf("InspectZip seharusnya menolak file adminer.php kosong")
+    }
+
+    htmlPHP := filepath.Join(tmp, "adminer-html.php")
+    if err := os.WriteFile(htmlPHP, []byte("<!DOCTYPE html><html></html>"), 0o644); err != nil {
+        t.Fatalf("gagal menulis file HTML: %v", err)
+    }
+    if _, err := InstallZip(InstallOptions{ZipPath: htmlPHP, BinDir: binDir, TmpDir: stageTmp}); err == nil {
+        t.Fatalf("InstallZip seharusnya menolak file bukan PHP")
+    }
+
+    xmlPHP := filepath.Join(tmp, "adminer-xml.php")
+    if err := os.WriteFile(xmlPHP, []byte("<?xml version=\"1.0\"?><root/>"), 0o644); err != nil {
+        t.Fatalf("gagal menulis file XML: %v", err)
+    }
+    if _, err := InspectZip(xmlPHP); err == nil {
+        t.Fatalf("InspectZip seharusnya menolak file XML yang diawali <?xml")
+    }
+
+    maxAdminerFileBytes = 32
+    bigPHP := filepath.Join(tmp, "adminer-big.php")
+    if err := os.WriteFile(bigPHP, []byte("<?php\n"+strings.Repeat("a", 64)), 0o644); err != nil {
+        t.Fatalf("gagal menulis file besar: %v", err)
+    }
+    if _, err := InstallZip(InstallOptions{ZipPath: bigPHP, BinDir: binDir, TmpDir: stageTmp}); err == nil {
+        t.Fatalf("InstallZip seharusnya menolak adminer.php yang melebihi batas ukuran")
+    }
+}
+
+func TestSwapFileSafelyRollsBackOnFailure(t *testing.T) {
+    tmp := t.TempDir()
+    target := filepath.Join(tmp, "adminer", "adminer.php")
+    staged := filepath.Join(tmp, "stage", "adminer.php")
+    if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+        t.Fatalf("gagal membuat folder target: %v", err)
+    }
+    if err := os.MkdirAll(filepath.Dir(staged), 0o755); err != nil {
+        t.Fatalf("gagal membuat folder stage: %v", err)
+    }
+    if err := os.WriteFile(target, []byte("<?php // OLD_ADMINER"), 0o644); err != nil {
+        t.Fatalf("gagal menulis target lama: %v", err)
+    }
+    if err := os.WriteFile(staged, []byte("<?php // NEW_ADMINER"), 0o644); err != nil {
+        t.Fatalf("gagal menulis staged: %v", err)
+    }
+
+    failSecondRename := func(src, dst string) error {
+        if src == staged && dst == target {
+            return errors.New("simulated swap failure")
+        }
+        return os.Rename(src, dst)
+    }
+
+    if err := swapFileSafely(staged, target, failSecondRename); err == nil {
+        t.Fatalf("swapFileSafely seharusnya mengembalikan error saat rename staged gagal")
+    }
+
+    got, err := os.ReadFile(target)
+    if err != nil || string(got) != "<?php // OLD_ADMINER" {
+        t.Fatalf("rollback gagal memulihkan adminer.php lama: %q (%v)", string(got), err)
     }
 }

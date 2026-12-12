@@ -115,6 +115,22 @@ if ($PackageRelease) {
             }
         }
 
+        $adminerCandidates = @(
+            (Join-Path $outputDir "runtime\bin\adminer\adminer.php"),
+            (Join-Path (Get-Location).Path "runtime\bin\adminer\adminer.php"),
+            "C:\HavenAMP\runtime\bin\adminer\adminer.php"
+        )
+        $adminerSource = $adminerCandidates | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
+        $adminerStageTarget = Join-Path $stageDir "runtime\bin\adminer\adminer.php"
+        if ($adminerSource) {
+            if (-not (Test-Path $adminerStageTarget -PathType Leaf)) {
+                Copy-Item -Path $adminerSource -Destination $adminerStageTarget -Force
+            }
+            Write-Host ("  + adminer.php disertakan dari {0}" -f $adminerSource) -ForegroundColor DarkCyan
+        } else {
+            Write-Warning "adminer.php tidak ditemukan (dicek di build\bin\runtime\bin\adminer\adminer.php, runtime\bin\adminer\adminer.php, dan C:\HavenAMP\runtime\bin\adminer\adminer.php). Paket rilis tetap dibuat tanpa adminer.php."
+        }
+
         $readmeContent = @"
 HavenAMP $verTag - Portable Local Web Server (Windows x64)
 ============================================================

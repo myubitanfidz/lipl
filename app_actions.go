@@ -468,20 +468,20 @@ func (a *App) PickSQLFileDialog(title string) (string, error) {
     })
 }
 
-// PickZipFileDialog membuka dialog native Windows untuk memilih file .zip binary server.
+// PickZipFileDialog membuka dialog native Windows untuk memilih file .zip runtime atau adminer.php.
 func (a *App) PickZipFileDialog(title string) (string, error) {
     ctx, err := a.wailsContext()
     if err != nil {
         return "", err
     }
     if strings.TrimSpace(title) == "" {
-        title = "Pilih Arsip ZIP PHP NTS, Nginx, atau MySQL"
+        title = "Pilih Arsip ZIP Runtime atau adminer.php"
     }
 
     return wailsRuntime.OpenFileDialog(ctx, wailsRuntime.OpenDialogOptions{
         Title: title,
         Filters: []wailsRuntime.FileFilter{
-            {DisplayName: "Arsip ZIP (*.zip)", Pattern: "*.zip"},
+            {DisplayName: "Paket Runtime & Adminer (*.zip, *.php)", Pattern: "*.zip;*.php"},
         },
     })
 }
@@ -613,6 +613,10 @@ func (a *App) InstallBinaryZip(zipPath string, activateAfterInstall bool) (insta
             a.stateMu.Unlock()
             res.Activated = true
         }
+    }
+
+    if info.Kind == installer.KindAdminer {
+        _, _ = vhost.EnsureAdminerAssets(adminerDirForPaths(paths))
     }
 
     if restartDriver != nil {

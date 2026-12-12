@@ -215,7 +215,7 @@ export interface ModulesState {
 export interface ZipPackageInfo {
   zipPath: string;
   fileName: string;
-  kind: "php" | "nginx" | "mysql";
+  kind: "php" | "nginx" | "mysql" | "adminer";
   displayName: string;
   versionName: string;
   totalFiles: number;
@@ -227,7 +227,7 @@ export interface ZipPackageInfo {
 }
 
 export interface ZipInstallResult {
-  kind: "php" | "nginx" | "mysql";
+  kind: "php" | "nginx" | "mysql" | "adminer";
   displayName: string;
   versionName: string;
   targetDir: string;

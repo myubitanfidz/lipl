@@ -116,7 +116,7 @@ export default function App() {
       }
       const firstPath = paths[0];
       const lower = firstPath.toLowerCase();
-      if (lower.endsWith(".zip")) {
+      if (lower.endsWith(".zip") || (lower.endsWith(".php") && lower.includes("adminer"))) {
         setPage("settings");
         setDroppedZipPath(firstPath);
         return;
