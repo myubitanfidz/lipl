@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatError, havenampApi } from "../lib/wailsBridge";
-import type { ModulesState, ZipPackageInfo } from "../types/havenamp";
+import type { DatabaseOverview, ModulesState, ZipPackageInfo } from "../types/havenamp";
 
 interface ModulesViewProps {
   embedded?: boolean;
@@ -18,16 +18,27 @@ export function ModulesView({
   onNotify,
 }: ModulesViewProps) {
   const [state, setState] = useState<ModulesState | null>(null);
+  const [dbInfo, setDbInfo] = useState<DatabaseOverview | null>(null);
   const [extQuery, setExtQuery] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [pendingZip, setPendingZip] = useState<ZipPackageInfo | null>(null);
   const [activatePHPOnInstall, setActivatePHPOnInstall] = useState(true);
+  const [installNotice, setInstallNotice] = useState<{
+    tone: "ok" | "err";
+    message: string;
+  } | null>(null);
 
   const loadModules = useCallback(async () => {
     try {
-      const data = await havenampApi.GetModulesState();
+      const [data, overview] = await Promise.all([
+        havenampApi.GetModulesState(),
+        havenampApi.GetDatabaseInfo().catch(() => null),
+      ]);
       setState(data);
+      if (overview) {
+        setDbInfo(overview);
+      }
     } catch (err) {
       onNotify("err", formatError(err));
     }
@@ -40,13 +51,16 @@ export function ModulesView({
   const inspectZipPath = useCallback(
     async (zipPath: string) => {
       setBusyKey("inspect-zip");
+      setInstallNotice(null);
       try {
         const info = await havenampApi.InspectBinaryZip(zipPath);
         setPendingZip(info);
         onNotify("ok", `Terdeteksi paket ${info.displayName} (${info.versionName}).`);
       } catch (err) {
+        const msg = formatError(err);
         setPendingZip(null);
-        onNotify("err", formatError(err));
+        setInstallNotice({ tone: "err", message: msg });
+        onNotify("err", msg);
       } finally {
         setBusyKey(null);
       }
@@ -63,15 +77,17 @@ export function ModulesView({
     void inspectZipPath(target);
   }, [droppedZipPath, onConsumeZipDrop, inspectZipPath]);
 
-  const handlePickZip = async () => {
+  const handlePickPackage = async (mode: "zip" | "adminer") => {
     try {
-      const zipPath = await havenampApi.PickZipFileDialog(
-        "Pilih Arsip ZIP PHP NTS, Nginx, atau MySQL"
-      );
-      if (!zipPath) {
+      const title =
+        mode === "adminer"
+          ? "Pilih File adminer.php atau Arsip ZIP Adminer"
+          : "Pilih Arsip ZIP PHP NTS, Nginx, MySQL, atau adminer.php";
+      const pkgPath = await havenampApi.PickZipFileDialog(title);
+      if (!pkgPath) {
         return;
       }
-      await inspectZipPath(zipPath);
+      await inspectZipPath(pkgPath);
     } catch (err) {
       onNotify("err", formatError(err));
     }
@@ -82,6 +98,7 @@ export function ModulesView({
       return;
     }
     setBusyKey("install-zip");
+    setInstallNotice(null);
     try {
       const res = await havenampApi.InstallBinaryZip(
         pendingZip.zipPath,
@@ -95,9 +112,13 @@ export function ModulesView({
       if (res.activated) extra.push("langsung diaktifkan");
       if (res.restarted) extra.push("layanan direstart otomatis");
       const suffix = extra.length > 0 ? ` (${extra.join(", ")})` : "";
-      onNotify("ok", `${res.message}${suffix}.`);
+      const message = `${res.message}${suffix}.`;
+      setInstallNotice({ tone: "ok", message });
+      onNotify("ok", message);
     } catch (err) {
-      onNotify("err", formatError(err));
+      const msg = formatError(err);
+      setInstallNotice({ tone: "err", message: msg });
+      onNotify("err", msg);
     } finally {
       setBusyKey(null);
     }
@@ -144,19 +165,29 @@ export function ModulesView({
           <div>
             <h2 className="page-title">Modules & Versions</h2>
             <p className="page-desc">
-              Drop official PHP NTS, Nginx, or MySQL ZIP archives for automatic install and
-              trimming.
+              Drop official PHP NTS, Nginx, MySQL ZIP archives, or{" "}
+              <span className="mono">adminer.php</span> for automatic install and trimming.
             </p>
           </div>
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busyKey !== null}
-            onClick={handlePickZip}
-          >
-            {busyKey === "inspect-zip" ? "Scanning ZIP..." : "Install from ZIP"}
-          </button>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busyKey !== null}
+              onClick={() => void handlePickPackage("zip")}
+            >
+              {busyKey === "inspect-zip" ? "Scanning..." : "Install from ZIP"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={busyKey !== null}
+              onClick={() => void handlePickPackage("adminer")}
+            >
+              Install adminer.php
+            </button>
+          </div>
         </div>
       )}
 
@@ -174,13 +205,14 @@ export function ModulesView({
         }}
       >
         <div style={{ fontWeight: 600, marginBottom: 4 }}>
-          Drag & Drop Official .ZIP Archive (PHP NTS, Nginx, or MySQL) Here
+          Drag & Drop Official .ZIP Archive (PHP NTS, Nginx, MySQL) or adminer.php Here
         </div>
         <div className="subtle">
-          Nested folders are flattened automatically and non-runtime files (
-          <span className="mono">.lib</span>, <span className="mono">.pdb</span>,{" "}
-          <span className="mono">dev/</span>, <span className="mono">include/</span>,{" "}
-          <span className="mono">docs/</span>) are trimmed during extraction.
+          Nested ZIP folders are flattened with non-runtime files (<span className="mono">.lib</span>
+          , <span className="mono">.pdb</span>, <span className="mono">dev/</span>,{" "}
+          <span className="mono">include/</span>, <span className="mono">docs/</span>) trimmed;{" "}
+          <span className="mono">adminer.php</span> installs to{" "}
+          <span className="mono">runtime\bin\adminer\adminer.php</span>.
         </div>
         {embedded && (
           <div className="btn-row" style={{ justifyContent: "center", marginTop: 12 }}>
@@ -188,13 +220,39 @@ export function ModulesView({
               type="button"
               className="btn btn-sm btn-primary"
               disabled={busyKey !== null}
-              onClick={handlePickZip}
+              onClick={() => void handlePickPackage("zip")}
             >
-              {busyKey === "inspect-zip" ? "Scanning ZIP..." : "Install from ZIP"}
+              {busyKey === "inspect-zip" ? "Scanning..." : "Install from ZIP"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={busyKey !== null}
+              onClick={() => void handlePickPackage("adminer")}
+            >
+              Install adminer.php
             </button>
           </div>
         )}
       </div>
+
+      {installNotice && !pendingZip && (
+        <div
+          className={`notice ${installNotice.tone === "ok" ? "notice-ok" : "notice-err"}`}
+          role={installNotice.tone === "err" ? "alert" : "status"}
+          aria-live={installNotice.tone === "err" ? "assertive" : "polite"}
+          style={{ justifyContent: "space-between" }}
+        >
+          <span>{installNotice.message}</span>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => setInstallNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {pendingZip && (
         <div className="banner banner-info">
@@ -202,15 +260,23 @@ export function ModulesView({
             Ready to Install: {pendingZip.displayName}{" "}
             <span className="mono">({pendingZip.versionName})</span>
           </div>
-          <div className="subtle" style={{ marginBottom: 10 }}>
-            File: <span className="mono">{pendingZip.fileName}</span> | Installed size:{" "}
-            <strong className="mono tabular">{pendingZip.trimmedSizeMb.toFixed(1)} MB</strong>{" "}
-            from <span className="mono tabular">{pendingZip.rawSizeMb.toFixed(1)} MB</span>{" "}
-            (saved{" "}
-            <strong className="mono tabular">{pendingZip.savedSizeMb.toFixed(1)} MB</strong>,{" "}
-            <span className="mono tabular">{pendingZip.trimmedFiles}</span> trimmed files
-            skipped).
-          </div>
+          {pendingZip.kind === "adminer" ? (
+            <div className="subtle" style={{ marginBottom: 10 }}>
+              File: <span className="mono">{pendingZip.fileName}</span> | Size:{" "}
+              <strong className="mono tabular">{pendingZip.trimmedSizeMb.toFixed(2)} MB</strong> |
+              Target: <span className="mono">runtime\bin\adminer\adminer.php</span>
+            </div>
+          ) : (
+            <div className="subtle" style={{ marginBottom: 10 }}>
+              File: <span className="mono">{pendingZip.fileName}</span> | Installed size:{" "}
+              <strong className="mono tabular">{pendingZip.trimmedSizeMb.toFixed(1)} MB</strong>{" "}
+              from <span className="mono tabular">{pendingZip.rawSizeMb.toFixed(1)} MB</span>{" "}
+              (saved{" "}
+              <strong className="mono tabular">{pendingZip.savedSizeMb.toFixed(1)} MB</strong>,{" "}
+              <span className="mono tabular">{pendingZip.trimmedFiles}</span> trimmed files
+              skipped).
+            </div>
+          )}
 
           <div className="btn-row" style={{ alignItems: "center" }}>
             {pendingZip.kind === "php" && (
@@ -230,7 +296,11 @@ export function ModulesView({
               disabled={busyKey !== null}
               onClick={handleConfirmInstallZip}
             >
-              {busyKey === "install-zip" ? "Extracting & Installing..." : "Install Now"}
+              {busyKey === "install-zip"
+                ? pendingZip.kind === "adminer"
+                  ? "Installing adminer.php..."
+                  : "Extracting & Installing..."
+                : "Install Now"}
             </button>
             <button
               type="button"
@@ -326,13 +396,54 @@ export function ModulesView({
         <section className="panel">
           <div className="panel-header">
             <h3 className="panel-title">Server Module Catalog</h3>
-            <span className="mono subtle tabular">{state?.modules.length ?? 0}</span>
+            <span className="mono subtle tabular">
+              {(state?.modules.length ?? 0) + (dbInfo ? 1 : 0)}
+            </span>
           </div>
 
           {!state || state.modules.length === 0 ? (
             <div className="empty-state">No modules found.</div>
           ) : (
             <div className="row-list">
+              {dbInfo && (
+                <div className="row-item" key="adminer">
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span style={{ fontWeight: 600 }}>Adminer Web Client</span>
+                      {dbInfo.adminerAvailable ? (
+                        <span className="pill pill-ok">Installed</span>
+                      ) : (
+                        <span className="pill pill-warn">Missing Binary</span>
+                      )}
+                    </div>
+                    <div className="subtle" style={{ fontSize: 12, marginTop: 2 }}>
+                      Klien web database ringan (<span className="mono">{dbInfo.adminerUrl}</span>).
+                    </div>
+                    <div
+                      className="mono subtle truncate"
+                      style={{ fontSize: 11, marginTop: 2 }}
+                      title={dbInfo.adminerPath}
+                    >
+                      {dbInfo.adminerPath}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={busyKey !== null}
+                    onClick={() => void handlePickPackage("adminer")}
+                  >
+                    {dbInfo.adminerAvailable ? "Update adminer.php" : "Install adminer.php"}
+                  </button>
+                </div>
+              )}
               {state.modules.map((mod) => (
                 <div className="row-item" key={mod.id}>
                   <div style={{ minWidth: 0, flex: 1 }}>

@@ -305,6 +305,10 @@ export function SettingsView({
     void req.catch((err) => onNotify("err", formatError(err)));
   };
 
+  const handleModulesRefresh = useCallback(async () => {
+    await Promise.all([onRefreshDashboard(), runHealthCheck()]);
+  }, [onRefreshDashboard, runHealthCheck]);
+
   const isBusy = busyKey !== null;
 
   return (
@@ -366,7 +370,7 @@ export function SettingsView({
           embedded
           droppedZipPath={droppedZipPath ?? null}
           onConsumeZipDrop={onConsumeZipDrop ?? noop}
-          onRefreshDashboard={onRefreshDashboard}
+          onRefreshDashboard={handleModulesRefresh}
           onNotify={onNotify}
         />
       ) : (
