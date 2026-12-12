@@ -3,6 +3,7 @@
 package sys
 
 import (
+    "encoding/binary"
     "errors"
     "fmt"
     "os"
@@ -43,10 +44,15 @@ const (
     tpmBottomAlign = 0x0020
     tpmReturnCmd   = 0x0100
 
-    idiApplication = 32512
-    imageIcon      = 1
-    lrLoadFromFile = 0x0010
-    lrDefaultSize  = 0x0040
+    idiApplication    = 32512
+    imageIcon         = 1
+    lrDefaultColor    = 0x0000
+    lrLoadFromFile    = 0x0010
+    lrDefaultSize     = 0x0040
+    smCxSmIcon        = 49
+    smCySmIcon        = 50
+    icoResourceVer    = 0x00030000
+    wailsAppIconResID = 3
 
     menuIDShowWindow   = 1001
     menuIDStartAll     = 1002
@@ -74,9 +80,11 @@ var (
     procDispatchMessage        = user32DLL.NewProc("DispatchMessageW")
     procPostMessage            = user32DLL.NewProc("PostMessageW")
     procPostQuitMessage        = user32DLL.NewProc("PostQuitMessage")
-    procLoadIcon               = user32DLL.NewProc("LoadIconW")
-    procLoadImage              = user32DLL.NewProc("LoadImageW")
-    procDestroyIcon            = user32DLL.NewProc("DestroyIcon")
+    procLoadIcon                 = user32DLL.NewProc("LoadIconW")
+    procLoadImage                = user32DLL.NewProc("LoadImageW")
+    procCreateIconFromResourceEx = user32DLL.NewProc("CreateIconFromResourceEx")
+    procGetSystemMetrics         = user32DLL.NewProc("GetSystemMetrics")
+    procDestroyIcon              = user32DLL.NewProc("DestroyIcon")
     procCreatePopupMenu        = user32DLL.NewProc("CreatePopupMenu")
     procAppendMenu             = user32DLL.NewProc("AppendMenuW")
     procDestroyMenu            = user32DLL.NewProc("DestroyMenu")
@@ -148,9 +156,10 @@ type notifyIconDataW struct {
     HBalloonIcon     syscall.Handle
 }
 
-// TrayConfig mendefinisikan tooltip awal, path ikon opsional, dan callback menu klik kanan.
+// TrayConfig mendefinisikan tooltip awal, data/path ikon opsional, dan callback menu klik kanan.
 type TrayConfig struct {
     Tooltip        string
+    IconData       []byte
     IconPath       string
     OnShowWindow   func()
     OnStartAll     func()
@@ -291,7 +300,7 @@ func (t *Tray) runMessageLoop(readyCh chan<- error) {
     }
 
     hwnd := syscall.Handle(hwndRaw)
-    hIcon, ownsIcon := loadTrayIcon(t.cfg.IconPath)
+    hIcon, ownsIcon := loadTrayIcon(t.hInstance, t.cfg.IconData, t.cfg.IconPath)
 
     taskbarPtr, _ := syscall.UTF16PtrFromString("TaskbarCreated")
     taskbarMsg, _, _ := procRegisterWindowMessage.Call(uintptr(unsafe.Pointer(taskbarPtr)))
@@ -497,7 +506,109 @@ func unregisterTrayInstance(hwnd syscall.Handle) {
     trayInstancesMu.Unlock()
 }
 
-func loadTrayIcon(iconPath string) (syscall.Handle, bool) {
+func traySmallIconSize() (int, int) {
+    cx, _, _ := procGetSystemMetrics.Call(smCxSmIcon)
+    cy, _, _ := procGetSystemMetrics.Call(smCySmIcon)
+    w, h := int(cx), int(cy)
+    if w <= 0 {
+        w = 16
+    }
+    if h <= 0 {
+        h = 16
+    }
+    return w, h
+}
+
+func selectBestICOFrame(data []byte, desiredW, desiredH int) ([]byte, bool) {
+    // ICONDIR: reserved(2), type(2 == 1 untuk ICO), count(2)
+    if len(data) < 6 {
+        return nil, false
+    }
+    if binary.LittleEndian.Uint16(data[0:2]) != 0 || binary.LittleEndian.Uint16(data[2:4]) != 1 {
+        return nil, false
+    }
+    count := int(binary.LittleEndian.Uint16(data[4:6]))
+    if count <= 0 || len(data) < 6+count*16 {
+        return nil, false
+    }
+
+    bestIdx := -1
+    bestScore := int(^uint(0) >> 1)
+    bestBPP := -1
+    var bestSlice []byte
+
+    for i := 0; i < count; i++ {
+        off := 6 + i*16
+        w := int(data[off])
+        if w == 0 {
+            w = 256
+        }
+        h := int(data[off+1])
+        if h == 0 {
+            h = 256
+        }
+        bpp := int(binary.LittleEndian.Uint16(data[off+6 : off+8]))
+        size := binary.LittleEndian.Uint32(data[off+8 : off+12])
+        imgOff := binary.LittleEndian.Uint32(data[off+12 : off+16])
+        if size == 0 || uint64(imgOff)+uint64(size) > uint64(len(data)) {
+            continue
+        }
+
+        dw := w - desiredW
+        if dw < 0 {
+            dw = -dw
+        }
+        dh := h - desiredH
+        if dh < 0 {
+            dh = -dh
+        }
+        // Prioritaskan ukuran yang sama atau sedikit lebih besar daripada memperbesar ikon kecil.
+        score := (dw + dh) * 2
+        if w < desiredW || h < desiredH {
+            score++
+        }
+
+        if bestIdx == -1 || score < bestScore || (score == bestScore && bpp > bestBPP) {
+            bestIdx = i
+            bestScore = score
+            bestBPP = bpp
+            bestSlice = data[imgOff : imgOff+size]
+        }
+    }
+
+    if bestIdx == -1 || len(bestSlice) == 0 {
+        return nil, false
+    }
+    return bestSlice, true
+}
+
+func loadTrayIconFromICOBytes(data []byte) (syscall.Handle, bool) {
+    cx, cy := traySmallIconSize()
+    frame, ok := selectBestICOFrame(data, cx, cy)
+    if !ok {
+        return 0, false
+    }
+    h, _, _ := procCreateIconFromResourceEx.Call(
+        uintptr(unsafe.Pointer(&frame[0])),
+        uintptr(len(frame)),
+        1, // fIcon = TRUE
+        icoResourceVer,
+        uintptr(cx),
+        uintptr(cy),
+        lrDefaultColor,
+    )
+    if h == 0 {
+        return 0, false
+    }
+    return syscall.Handle(h), true
+}
+
+func loadTrayIcon(hInst syscall.Handle, iconData []byte, iconPath string) (syscall.Handle, bool) {
+    if h, owns := loadTrayIconFromICOBytes(iconData); h != 0 {
+        return h, owns
+    }
+
+    cx, cy := traySmallIconSize()
     if iconPath != "" {
         if info, err := os.Stat(iconPath); err == nil && !info.IsDir() {
             if ptr, err := syscall.UTF16PtrFromString(iconPath); err == nil {
@@ -505,14 +616,28 @@ func loadTrayIcon(iconPath string) (syscall.Handle, bool) {
                     0,
                     uintptr(unsafe.Pointer(ptr)),
                     imageIcon,
-                    0,
-                    0,
-                    lrLoadFromFile|lrDefaultSize,
+                    uintptr(cx),
+                    uintptr(cy),
+                    lrLoadFromFile,
                 )
                 if h != 0 {
                     return syscall.Handle(h), true
                 }
             }
+        }
+    }
+
+    if hInst != 0 {
+        h, _, _ := procLoadImage.Call(
+            uintptr(hInst),
+            uintptr(wailsAppIconResID),
+            imageIcon,
+            uintptr(cx),
+            uintptr(cy),
+            lrDefaultColor,
+        )
+        if h != 0 {
+            return syscall.Handle(h), true
         }
     }
 

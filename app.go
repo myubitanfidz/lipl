@@ -54,6 +54,7 @@ type App struct {
     stateMu         sync.RWMutex // melindungi baca/tulis singkat state in-memory (cfg, ctx, tray, pointer driver/manager, initErr)
     opMu            sync.Mutex   // menserialisasi operasi mutasi berat (lifecycle layanan, konfigurasi, ZIP, PHP switch, vhost/hosts)
     runtimeRoot     string
+    trayIconData    []byte
     paths           drivers.RuntimePaths
     cfg             config.AppConfig
     pm              *core.ProcessManager
@@ -319,13 +320,23 @@ func (a *App) adminerDirLocked() string {
     return filepath.Join(a.paths.BinDir, "adminer")
 }
 
+// SetTrayIcon menyematkan byte icon.ico ke App agar System Tray tetap memakai logo HavenAMP
+// meski binary dijalankan secara portabel tanpa file icon.ico eksternal di sebelah executable.
+func (a *App) SetTrayIcon(data []byte) {
+    a.stateMu.Lock()
+    a.trayIconData = data
+    a.stateMu.Unlock()
+}
+
 func (a *App) startSystemTray() {
     a.stateMu.RLock()
     rootDir := a.paths.Root
+    iconData := a.trayIconData
     a.stateMu.RUnlock()
 
     tray, err := sys.StartTray(sys.TrayConfig{
         Tooltip:      "HavenAMP - Lingkungan Pengembangan Lokal",
+        IconData:     iconData,
         IconPath:     findTrayIconPath(rootDir),
         OnShowWindow: a.ShowWindow,
         OnStartAll: func() {

@@ -13,8 +13,12 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed build/windows/icon.ico
+var trayIconICO []byte
+
 func main() {
     app := NewApp()
+    app.SetTrayIcon(trayIconICO)
 
     err := wails.Run(&options.App{
         Title:     "HavenAMP - Lingkungan Pengembangan Lokal",

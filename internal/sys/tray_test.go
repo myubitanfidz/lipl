@@ -3,6 +3,8 @@
 package sys
 
 import (
+    "os"
+    "path/filepath"
     "runtime"
     "strings"
     "testing"
@@ -46,4 +48,22 @@ func TestTrayLifecycleStartUpdateAndClose(t *testing.T) {
     // Memanggil Close dua kali harus aman (idempoten).
     tray.Close()
     tray.Close()
+}
+
+func TestLoadTrayIconFromEmbeddedICO(t *testing.T) {
+    icoPath := filepath.Join("..", "..", "build", "windows", "icon.ico")
+    raw, err := os.ReadFile(icoPath)
+    if err != nil {
+        t.Fatalf("gagal membaca %s: %v", icoPath, err)
+    }
+
+    hIcon, owns := loadTrayIconFromICOBytes(raw)
+    if hIcon == 0 || !owns {
+        t.Fatalf("loadTrayIconFromICOBytes gagal membuat HICON dari icon.ico (hIcon=%v, owns=%v)", hIcon, owns)
+    }
+    _, _, _ = procDestroyIcon.Call(uintptr(hIcon))
+
+    if badH, badOwns := loadTrayIconFromICOBytes([]byte("not-an-ico")); badH != 0 || badOwns {
+        t.Fatalf("data bukan ICO seharusnya ditolak (hIcon=%v, owns=%v)", badH, badOwns)
+    }
 }
