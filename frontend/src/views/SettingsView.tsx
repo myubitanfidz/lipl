@@ -297,6 +297,14 @@ export function SettingsView({
     void havenampApi.OpenExternalURL(url).catch((err) => onNotify("err", formatError(err)));
   };
 
+  const handleOpenRuntimeBin = () => {
+    const root = runtimeRoot.trim().replace(/[\\/]+$/, "");
+    const req = root
+      ? havenampApi.OpenFolderInExplorer(`${root}\\bin`)
+      : havenampApi.OpenRuntimeFolder();
+    void req.catch((err) => onNotify("err", formatError(err)));
+  };
+
   const isBusy = busyKey !== null;
 
   return (
@@ -722,11 +730,28 @@ export function SettingsView({
           <section className="panel">
             <div className="panel-header">
               <div>
-                <h3 className="panel-title">Sumber Unduhan &amp; Versi Komponen</h3>
+                <h3 className="panel-title">Sumber Unduhan Resmi (Pilih Versi Manual)</h3>
                 <p className="panel-subtitle">
                   Akses halaman unduhan resmi untuk memilih versi rilis HavenAMP, PHP, MySQL, atau
                   Nginx sesuai kebutuhan.
                 </p>
+              </div>
+              <div className="btn-row" style={{ flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setTab("modules")}
+                >
+                  Pasang ZIP di Modules
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  aria-label="Buka runtime\bin di Windows Explorer"
+                  onClick={handleOpenRuntimeBin}
+                >
+                  Buka runtime\bin
+                </button>
               </div>
             </div>
             <div className="panel-body">
@@ -760,6 +785,13 @@ export function SettingsView({
                   </li>
                 ))}
               </ul>
+              <p className="subtle" style={{ fontSize: 12, margin: "12px 0 0" }}>
+                Struktur folder tujuan manual:{" "}
+                <code className="mono">runtime\bin\php\&lt;versi&gt;</code>,{" "}
+                <code className="mono">runtime\bin\mysql</code>, dan{" "}
+                <code className="mono">runtime\bin\nginx</code> (atau gunakan installer ZIP otomatis
+                di tab <strong>Modules &amp; PHP</strong>).
+              </p>
             </div>
           </section>
 
