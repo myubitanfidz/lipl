@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { HavenAMPLogo } from "../components/HavenAMPLogo";
 import { PortConflictBanner } from "../components/PortConflictBanner";
 import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
@@ -18,6 +18,7 @@ interface SettingsViewProps {
   onConsumeZipDrop?: () => void;
   onRefreshDashboard: () => Promise<void>;
   onOpenUpdater?: () => void;
+  onNavigateProjects?: () => void;
   onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
 }
 
@@ -123,6 +124,7 @@ export function SettingsView({
   onConsumeZipDrop,
   onRefreshDashboard,
   onOpenUpdater,
+  onNavigateProjects,
   onNotify,
 }: SettingsViewProps) {
   const rawVer = (appVersion || "").trim().replace(/^v/i, "");
@@ -135,6 +137,8 @@ export function SettingsView({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const uploadMaxId = useId();
   const memoryLimitId = useId();
+  const trustDialogTitleId = useId();
+  const trustDialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     if (droppedZipPath) {
@@ -308,6 +312,32 @@ export function SettingsView({
   const handleModulesRefresh = useCallback(async () => {
     await Promise.all([onRefreshDashboard(), runHealthCheck()]);
   }, [onRefreshDashboard, runHealthCheck]);
+
+  const handleOpenTrustCADialog = () => {
+    const dialog = trustDialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
+  };
+
+  const handleConfirmTrustRootCA = async () => {
+    trustDialogRef.current?.close();
+    setBusyKey("trust-ca");
+    try {
+      const next = await havenampApi.TrustLocalRootCA();
+      const trusted = await havenampApi.IsRootCATrusted().catch(() => next.rootTrusted);
+      await Promise.all([runHealthCheck(), onRefreshDashboard()]);
+      if (trusted || next.rootTrusted) {
+        onNotify("ok", "Root CA lokal HavenAMP berhasil dipasang ke Windows Trusted Root Store.");
+      } else {
+        onNotify("warn", "Root CA tercetak, tetapi belum terdeteksi di Windows Root Store.");
+      }
+    } catch (err) {
+      onNotify("err", formatError(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   const isBusy = busyKey !== null;
 
@@ -721,7 +751,42 @@ export function SettingsView({
                                   : "Error"}
                             </span>
                           </td>
-                          <td className="subtle">{item.message}</td>
+                          <td className="subtle">
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 10,
+                                flexWrap: "wrap",
+                              }}
+                            >
+                              <span>{item.message}</span>
+                              {item.key === "ssl_ca" && item.status !== "ok" && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  aria-label="Percayai Root CA lokal HavenAMP di Windows Trusted Root Store"
+                                  disabled={isBusy}
+                                  onClick={handleOpenTrustCADialog}
+                                >
+                                  {busyKey === "trust-ca"
+                                    ? "Memasang Root CA..."
+                                    : "Percayai Root CA"}
+                                </button>
+                              )}
+                              {item.key === "ssl_ca" && item.status === "ok" && onNavigateProjects && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  aria-label="Kelola SSL di Proyek"
+                                  onClick={onNavigateProjects}
+                                >
+                                  Kelola SSL di Proyek
+                                </button>
+                              )}
+                            </div>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -835,6 +900,56 @@ export function SettingsView({
           </section>
         </div>
       )}
+
+      <dialog
+        ref={trustDialogRef}
+        className="update-modal"
+        aria-labelledby={trustDialogTitleId}
+        onCancel={(e) => {
+          if (busyKey === "trust-ca") {
+            e.preventDefault();
+          }
+        }}
+        onClose={(e) => {
+          e.currentTarget.returnValue = "";
+        }}
+      >
+        <div className="update-modal-card">
+          <div className="update-modal-head">
+            <h1 id={trustDialogTitleId} className="update-modal-title">
+              Percayai HavenAMP Local Root CA?
+            </h1>
+          </div>
+          <div className="update-modal-body">
+            <p style={{ margin: 0 }}>
+              Windows akan menampilkan dialog izin <strong>UAC (Administrator)</strong> untuk
+              memasang sertifikat <strong>HavenAMP Local Root CA</strong> ke{" "}
+              <span className="mono">Windows Trusted Root Store</span> agar HTTPS lokal{" "}
+              <span className="mono">.test</span> dipercaya browser tanpa peringatan.
+            </p>
+          </div>
+          <div className="update-modal-footer">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              autoFocus
+              disabled={busyKey === "trust-ca"}
+              onClick={() => trustDialogRef.current?.close()}
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              aria-label="Percayai Root CA sekarang melalui UAC Windows"
+              disabled={busyKey === "trust-ca"}
+              onClick={() => void handleConfirmTrustRootCA()}
+            >
+              Percayai Root CA
+            </button>
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }

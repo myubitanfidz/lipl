@@ -225,6 +225,7 @@ export default function App() {
               onConsumeZipDrop={consumeZipDrop}
               onRefreshDashboard={refreshDashboard}
               onOpenUpdater={() => setUpdateModalOpen(true)}
+              onNavigateProjects={() => setPage("projects")}
               onNotify={notify}
             />
           )}
