@@ -1,76 +1,61 @@
 # HavenAMP
 
-![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6?style=flat-square&logo=windows)
-![Built With](https://img.shields.io/badge/Built%20With-Go%20%26%20Wails%20v2-00ADD8?style=flat-square&logo=go)
-![Release](https://img.shields.io/github/v/release/myubitanfidz/HavenAMP?style=flat-square)
+Lingkungan pengembangan web lokal portabel untuk Windows 11 berbasis Go, Wails v2, dan React. HavenAMP membundel manajemen layanan Nginx, PHP (multi-versi), MySQL, Adminer (`http://db.test`), Auto-SSL lokal untuk domain `.test`, serta integrasi Cloudflare Quick Tunnel dalam satu aplikasi desktop ringan.
 
-**HavenAMP** adalah lingkungan pengembangan web lokal (*local web server*) yang **100% portabel** untuk Windows 11. Dibangun menggunakan Go, Wails v2, dan React TypeScript, `HavenAMP` menyatukan Nginx, PHP, MySQL, dan Adminer dalam satu folder kerja mandiri tanpa mengubah Windows Registry maupun mengotori *Environment Variables* global sistem.
-
----
+![Tampilan Dashboard HavenAMP](docs/screenshots/dashboard.png)
 
 ## Fitur Utama
 
-### Manajemen Proyek & Laravel 1 Klik
-- **Buat Proyek Baru Terpadu:** Buat direktori proyek, virtual host domain lokal `.test`, dan database MySQL (`utf8mb4_unicode_ci`) dalam satu formulir.
-- **Scaffolding Laravel Otomatis:** Unduh dan kelola `composer.phar` secara portabel, jalankan `composer create-project laravel/laravel` dengan log progres real-time, atur *document root* Nginx ke `/public`, serta isi konfigurasi database di `.env` secara otomatis.
-- **Domain `.test` & Auto-SSL:** Pembuatan virtual host Nginx, pembaruan file `hosts` Windows (`havenamp-hosts.exe`), dan sertifikat HTTPS lokal ECDSA x509 dengan instalasi Root CA satu klik.
+* **Manajemen Layanan Terpadu:** Kontrol cepat Nginx, PHP-CGI, dan MySQL lengkap dengan deteksi serta pemulihan otomatis *orphan port*.
+* **Virtual Host & Auto-SSL:** Pembuatan domain `.test` otomatis beserta pemasangan *HavenAMP Local Root CA* langsung dari baris Diagnostik.
+* **Database Instan:** Akses cepat ke Adminer di `http://db.test` dengan dukungan pemasangan `adminer.php` langsung dari aplikasi.
+* **System Tray Windows:** Berjalan rapi di latar belakang dengan ikon HavenAMP di area *Show hidden icons*.
+* **Pembaruan Otomatis Aman:** Pemeriksaan rilis GitHub otomatis dengan verifikasi integritas SHA256 (*fail-closed*).
 
-### Alur Kerja Developer Tanpa Hambatan
-- **Terminal & VS Code per Proyek:** Buka Windows Terminal / PowerShell atau VS Code langsung di folder proyek dengan direktori biner `php`, `mysql`, dan `composer` otomatis disuntikkan ke `PATH` sesi tersebut.
-- **Adminer Dual-Theme (`http://db.test`):** Antarmuka pengelola database dengan pengatur tema **Cerah / Gelap / Sistem** tanpa kedipan layar (*anti-FOUC*), *sticky table header*, dan editor SQL yang lega.
-- **Public Tunnel Multi-Provider:** Bagikan proyek lokal ke internet secara instan menggunakan **Cloudflare Quick Tunnel** (tanpa akun) atau **ngrok** (instalasi 1 klik & penyimpanan `authtoken` aman), lengkap dengan panduan domain pribadi Cloudflare Zero Trust.
+## Perbedaan Paket Rilis: Core vs Full
 
-### Kontrol Runtime & Pemeliharaan
-- **Pengaturan Cepat `php.ini`:** Ubah `upload_max_filesize`, `memory_limit`, dan `display_errors` langsung dari antarmuka tanpa mengedit file teks manual.
-- **Deteksi Konflik Port Otomatis:** Identifikasi aplikasi Windows yang mengunci port bentrok (`80`, `443`, `3306`) dan pindahkan seluruh layanan ke port aman dalam satu klik.
-- **Pembaruan Terintegrasi:** Cek rilis terbaru dari GitHub Releases dan perbarui paket **Core**, **Full**, atau komponen runtime terpisah tanpa menghapus database maupun proyek pengguna.
+| Aspek | Paket Core (`*-core-windows-amd64.zip`) | Paket Full (`*-full-windows-amd64.zip`) |
+|---|---|---|
+| **Isi Paket** | Biner `HavenAMP.exe` dan helper `havenamp-hosts.exe` | Biner aplikasi + runtime bawaan (Nginx, PHP, MySQL, Adminer) |
+| **Ukuran Unduhan** | Ringan (~15 MB) | Besar (~150+ MB) |
+| **Cocok Untuk** | Pengguna lama yang melakukan pembaruan aplikasi (termasuk target default *auto-update*) | Instalasi baru dari nol agar langsung siap pakai |
 
----
+Unduh rilis terbaru di halaman [GitHub Releases](https://github.com/myubitanfidz/HavenAMP/releases).
 
-## Struktur Direktori Portabel
+## Alur Pembaruan Otomatis & Verifikasi `checksums.sha256`
 
-Seluruh komponen `HavenAMP` tersimpan terisolasi di dalam satu folder utama (misalnya `C:\HavenAMP`):
+Setiap rilis HavenAMP menyertakan berkas manifest `checksums.sha256`. Saat pembaruan dijalankan dari dalam aplikasi:
 
-```text
-HavenAMP/
-├── HavenAMP.exe        # Aplikasi desktop utama
-├── havenamp-hosts.exe  # Utilitas sinkronisasi domain .test ke file hosts Windows
-├── runtime/
-│   ├── bin/            # Biner portabel (nginx, php, mysql, composer, cloudflared, ngrok)
-│   ├── etc/            # Konfigurasi vhost Nginx, sertifikat SSL, dan ngrok.yml
-│   └── data/           # Data database MySQL dan konfigurasi aplikasi
-└── www/                # Direktori default penyimpanan proyek web
-```
+1. HavenAMP memeriksa rilis terbaru di GitHub Releases dan memprioritaskan aset **Core ZIP** agar konfigurasi serta data `runtime/` pengguna tetap aman.
+2. Aplikasi mengunduh `checksums.sha256` (dibatasi maksimal 64 KiB) lalu mencocokkan nama arsip target.
+3. Selama pengunduhan ZIP, hash SHA256 dihitung secara *streaming* dan dibandingkan memakai perbandingan *constant-time*.
+4. Jika `checksums.sha256` tidak ada, nama file tidak terdaftar, atau hash tidak cocok, file sementara langsung dihapus dan pembaruan dibatalkan (*fail-closed*).
 
----
+## Menambah atau Mengganti Versi PHP, MySQL, Nginx, dan Adminer
 
-## Cara Instalasi
+HavenAMP tidak mengunci Anda pada satu versi runtime saja:
 
-1. Unduh paket rilis terbaru dari halaman [GitHub Releases](https://github.com/myubitanfidz/HavenAMP/releases):
-   - **`HavenAMP-vX.X.X-full-windows-amd64.zip`**: Paket lengkap berisi aplikasi utama beserta seluruh biner runtime (`Nginx`, `PHP`, `MySQL`, `Adminer`). Cocok untuk instalasi pertama kali.
-   - **`HavenAMP-vX.X.X-core-windows-amd64.zip`**: Paket ringan berisi `HavenAMP.exe` dan `havenamp-hosts.exe` saja. Cocok untuk memperbarui aplikasi tanpa mengunduh ulang runtime.
-2. Ekstrak arsip ZIP ke folder pilihan Anda (disarankan `C:\HavenAMP`).
-3. Jalankan `HavenAMP.exe`, nyalakan layanan dari halaman utama, lalu akses proyek melalui domain `.test` atau kelola database di `http://db.test`.
+1. Buka menu **Settings**, lalu lihat panel **Sumber Unduhan Resmi (Pilih Versi Manual)** untuk membuka halaman rilis resmi PHP (Windows), MySQL Community Server, Nginx, atau Adminer.
+2. Klik tombol **Pasang ZIP di Modules** (atau buka langsung tab **Modules & PHP**).
+3. Pilih atau seret file `.zip` runtime (atau file `adminer.php`) ke area installer. HavenAMP akan memeriksa isi paket, memangkas file non-runtime yang tidak perlu, lalu memasangnya secara atomik ke:
+   * PHP: `runtime\bin\php\<versi>` (mempertahankan `php.ini` lama)
+   * MySQL: `runtime\bin\mysql`
+   * Nginx: `runtime\bin\nginx`
+   * Adminer: `runtime\bin\adminer\adminer.php`
+4. Klik **Buka runtime\bin** di Settings kapan saja jika ingin memeriksa folder biner secara langsung di Windows Explorer.
 
----
+![Pengaturan dan Modul HavenAMP](docs/screenshots/settings-modules.png)
 
-## Build dari Kode Sumber
+## Build Lokal
 
-### Prasyarat
-- Windows 11 (x64)
-- Go 1.23+
-- Node.js 20+ & npm
-- [Wails CLI v2](https://wails.io/docs/gettingstarted/installation)
+Prasyarat: Go, Node.js, dan Wails CLI v2.
 
-### Langkah Kompilasi
 ```powershell
-# 1. Install dependensi frontend
-Set-Location frontend
-npm install
-Set-Location ..
+# Build biner lokal
+.\build.ps1 -Version "1.4.1"
 
-# 2. Build aplikasi desktop produksi
-wails build -clean
-```
+# Kemas paket Core ZIP + checksums.sha256
+.\build.ps1 -Version "1.4.1" -PackageRelease
 
-Hasil kompilasi akan tersedia di `build/bin/HavenAMP.exe`.
+# Kemas paket Full ZIP (memerlukan biner runtime di build\bin\runtime\bin)
+.\build.ps1 -Version "1.4.1" -PackageRelease -IncludeBinaries
