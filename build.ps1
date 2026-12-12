@@ -3,7 +3,7 @@ param(
     [switch]$InitPortableLayout,
     [switch]$PackageRelease,
     [switch]$IncludeBinaries,
-    [string]$Version = "1.3.0"
+    [string]$Version = "1.4.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,7 +36,7 @@ if (-not $SkipTests) {
 }
 
 Write-Host "[2/4] Membangun aplikasi utama HavenAMP.exe (tanpa menghapus build\bin\runtime)..." -ForegroundColor Cyan
-wails build -ldflags "-s -w -X havenamp/internal/config.AppVersion=$cleanVersion"
+wails build -trimpath -ldflags "-s -w -X havenamp/internal/config.AppVersion=$cleanVersion"
 if ($LASTEXITCODE -ne 0) {
     throw "wails build gagal."
 }
