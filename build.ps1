@@ -87,6 +87,47 @@ Write-Host "`nBuild produksi HavenAMP $verTag selesai (folder build\bin\runtime 
 Write-Host ("  - {0} ({1} MB)" -f $mainExe, $mainSizeMB)
 Write-Host ("  - {0} ({1} MB)" -f $hostsExe, $hostsSizeMB)
 
+function New-PosixZipFromDirectory {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceDir,
+        [Parameter(Mandatory = $true)]
+        [string]$DestinationZip
+    )
+
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+    $resolvedRoot = (Resolve-Path -Path $SourceDir).Path.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if (Test-Path -Path $DestinationZip) {
+        Remove-Item -Path $DestinationZip -Force
+    }
+
+    $archive = [System.IO.Compression.ZipFile]::Open($DestinationZip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $emptyDirs = Get-ChildItem -Path $resolvedRoot -Recurse -Directory |
+            Where-Object { (Get-ChildItem -Path $_.FullName -Force | Measure-Object).Count -eq 0 } |
+            Sort-Object FullName
+        foreach ($dir in $emptyDirs) {
+            $relDir = $dir.FullName.Substring($resolvedRoot.Length).Replace('\', '/').TrimEnd('/') + '/'
+            [void]$archive.CreateEntry($relDir)
+        }
+
+        $files = Get-ChildItem -Path $resolvedRoot -Recurse -File | Sort-Object FullName
+        foreach ($file in $files) {
+            $relFile = $file.FullName.Substring($resolvedRoot.Length).Replace('\', '/')
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $archive,
+                $file.FullName,
+                $relFile,
+                [System.IO.Compression.CompressionLevel]::Optimal
+            )
+        }
+    } finally {
+        $archive.Dispose()
+    }
+}
+
 if ($PackageRelease) {
     $variant = if ($IncludeBinaries) { "full" } else { "core" }
     $distDir = Join-Path (Get-Location).Path "dist"
@@ -146,10 +187,7 @@ Cara Menjalankan:
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText((Join-Path $stageDir "README-PORTABLE.txt"), $readmeContent, $utf8NoBom)
 
-        if (Test-Path $zipPath) {
-            Remove-Item -Path $zipPath -Force
-        }
-        Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+        New-PosixZipFromDirectory -SourceDir $stageDir -DestinationZip $zipPath
 
         $checksumPath = Join-Path $distDir "checksums.sha256"
         $releaseZips = Get-ChildItem -Path $distDir -Filter ("HavenAMP-{0}-*.zip" -f $verTag) -File | Sort-Object Name

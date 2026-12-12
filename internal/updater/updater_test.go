@@ -316,6 +316,51 @@ func TestStageAndValidateZip_Security(t *testing.T) {
 			t.Fatalf("unexpected staged metadata: %+v", staged)
 		}
 	})
+
+	t.Run("accepts windows backslash directory entries with zero size", func(t *testing.T) {
+		tmp := t.TempDir()
+		zp := filepath.Join(tmp, "win-compress-archive.zip")
+		buildTestZip(t, zp, []zipEntrySpec{
+			{name: `runtime\`, data: nil},
+			{name: `runtime\bin\`, data: nil},
+			{name: `runtime\bin\nginx\`, data: nil},
+			{name: `HavenAMP.exe`, data: makeValidPEBytes("CORE")},
+			{name: `runtime\bin\nginx\nginx.exe`, data: makeValidPEBytes("NGINX")},
+		})
+		staged, err := StageAndValidateZip(zp, filepath.Join(tmp, "work"), nil)
+		if err != nil {
+			t.Fatalf("expected Windows backslash dir entries to succeed, got: %v", err)
+		}
+		if !staged.HasCoreExe || staged.Kind != PackageKindFull {
+			t.Fatalf("unexpected staged metadata: %+v", staged)
+		}
+	})
+
+	t.Run("rejects backslash-terminated entry with non-zero payload", func(t *testing.T) {
+		tmp := t.TempDir()
+		zp := filepath.Join(tmp, "bad-slash-payload.zip")
+		buildTestZip(t, zp, []zipEntrySpec{
+			{name: `runtime\bin\`, data: []byte("unexpected-payload")},
+			{name: `HavenAMP.exe`, data: makeValidPEBytes("CORE")},
+		})
+		if _, err := StageAndValidateZip(zp, filepath.Join(tmp, "work"), nil); err == nil {
+			t.Fatal("expected backslash-terminated entry with payload > 0 to be rejected")
+		}
+	})
+
+	t.Run("rejects backslash path traversal entries", func(t *testing.T) {
+		for _, evil := range []string{`..\evil.txt`, `runtime\..\..\evil.txt`, `runtime\..\..\`} {
+			tmp := t.TempDir()
+			zp := filepath.Join(tmp, "bs-slip.zip")
+			buildTestZip(t, zp, []zipEntrySpec{
+				{name: evil, data: nil},
+				{name: `HavenAMP.exe`, data: makeValidPEBytes("CORE")},
+			})
+			if _, err := StageAndValidateZip(zp, filepath.Join(tmp, "work"), nil); err == nil {
+				t.Fatalf("expected backslash traversal entry %q to be rejected", evil)
+			}
+		}
+	})
 }
 
 func TestApplyRuntimeComponents_ProtectsUserDataAndAdminer(t *testing.T) {

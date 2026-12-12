@@ -97,7 +97,11 @@ func StageAndValidateZip(zipPath, workDir string, onProgress func(ProgressEvent)
 		if entry.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("symlink entry not allowed in archive: %s", entry.Name)
 		}
-		isDir := entry.FileInfo().IsDir()
+		endsWithSlash := strings.HasSuffix(entry.Name, "/") || strings.HasSuffix(entry.Name, "\\")
+		if endsWithSlash && entry.UncompressedSize64 > 0 {
+			return nil, fmt.Errorf("non-directory zip entry ends with slash: %q", entry.Name)
+		}
+		isDir := entry.FileInfo().IsDir() || endsWithSlash
 		norm, err := validateZipEntryPath(entry.Name, isDir)
 		if err != nil {
 			return nil, err
