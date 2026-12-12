@@ -43,6 +43,79 @@ const DEFAULT_PHP_QUICK: PHPQuickConfig = {
 const UPLOAD_MAX_OPTIONS = ["64M", "256M", "512M"];
 const MEMORY_LIMIT_OPTIONS = ["256M", "512M", "1G"];
 
+interface DownloadSourceLink {
+  label: string;
+  ariaLabel: string;
+  url: string;
+}
+
+interface DownloadSourceItem {
+  key: string;
+  name: string;
+  description: string;
+  links: DownloadSourceLink[];
+}
+
+const DOWNLOAD_SOURCES: DownloadSourceItem[] = [
+  {
+    key: "havenamp",
+    name: "HavenAMP Releases",
+    description:
+      "Semua versi rilis HavenAMP, paket Core ZIP, Full ZIP, dan file verifikasi checksums.sha256.",
+    links: [
+      {
+        label: "Buka Releases",
+        ariaLabel: "Buka Releases HavenAMP di browser eksternal",
+        url: "https://github.com/myubitanfidz/HavenAMP/releases",
+      },
+    ],
+  },
+  {
+    key: "php",
+    name: "PHP (Windows Binaries)",
+    description:
+      "Pilihan versi rilis PHP serta arsip paket biner Windows (NTS/TS) untuk dipasang lewat menu Modules.",
+    links: [
+      {
+        label: "php.net",
+        ariaLabel: "Buka php.net di browser eksternal",
+        url: "https://www.php.net/",
+      },
+      {
+        label: "PHP Windows",
+        ariaLabel: "Buka PHP Windows binaries di browser eksternal",
+        url: "https://www.php.net/~windows/",
+      },
+    ],
+  },
+  {
+    key: "mysql",
+    name: "MySQL Community Server",
+    description:
+      "Pemilih versi LTS atau rilis terbaru serta arsip ZIP Windows untuk runtime database MySQL.",
+    links: [
+      {
+        label: "Buka Unduhan",
+        ariaLabel: "Buka Unduhan MySQL Community Server di browser eksternal",
+        url: "https://dev.mysql.com/downloads/mysql/",
+      },
+    ],
+  },
+  {
+    key: "nginx",
+    name: "Nginx Downloads",
+    description:
+      "Daftar versi Mainline dan Stable termasuk paket ZIP Windows resmi.",
+    links: [
+      {
+        label: "Buka Unduhan",
+        ariaLabel: "Buka Unduhan Nginx di browser eksternal",
+        url: "https://nginx.org/en/download.html",
+      },
+    ],
+  },
+];
+
 export function SettingsView({
   runtimeRoot,
   appVersion,
@@ -218,6 +291,10 @@ export function SettingsView({
   const parseNum = (value: string, fallback: number): number => {
     const parsed = Number.parseInt(value, 10);
     return Number.isFinite(parsed) ? parsed : fallback;
+  };
+
+  const handleOpenExternalUrl = (url: string) => {
+    void havenampApi.OpenExternalURL(url).catch((err) => onNotify("err", formatError(err)));
   };
 
   const isBusy = busyKey !== null;
@@ -639,6 +716,50 @@ export function SettingsView({
                   </table>
                 </div>
               )}
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h3 className="panel-title">Sumber Unduhan &amp; Versi Komponen</h3>
+                <p className="panel-subtitle">
+                  Akses halaman unduhan resmi untuk memilih versi rilis HavenAMP, PHP, MySQL, atau
+                  Nginx sesuai kebutuhan.
+                </p>
+              </div>
+            </div>
+            <div className="panel-body">
+              <ul className="kv-list" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                {DOWNLOAD_SOURCES.map((source) => (
+                  <li
+                    key={source.key}
+                    className="kv-row"
+                    style={{ alignItems: "center", flexWrap: "wrap" }}
+                  >
+                    <div style={{ minWidth: 0, flex: "1 1 260px" }}>
+                      <div style={{ fontWeight: 600 }}>{source.name}</div>
+                      <p className="subtle" style={{ fontSize: 12, margin: "2px 0 0" }}>
+                        {source.description}
+                      </p>
+                    </div>
+                    <div className="btn-row" style={{ flexShrink: 0 }}>
+                      {source.links.map((link) => (
+                        <button
+                          key={link.url}
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          aria-label={link.ariaLabel}
+                          title={link.url}
+                          onClick={() => handleOpenExternalUrl(link.url)}
+                        >
+                          {link.label}
+                        </button>
+                      ))}
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </div>
           </section>
 
