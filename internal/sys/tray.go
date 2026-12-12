@@ -4,7 +4,6 @@ package sys
 
 import (
     "encoding/binary"
-    "errors"
     "fmt"
     "os"
     "runtime"
@@ -48,7 +47,6 @@ const (
     imageIcon         = 1
     lrDefaultColor    = 0x0000
     lrLoadFromFile    = 0x0010
-    lrDefaultSize     = 0x0040
     smCxSmIcon        = 49
     smCySmIcon        = 50
     icoResourceVer    = 0x00030000
@@ -674,6 +672,3 @@ func copyUTF16(dst []uint16, src string) {
     copy(dst[:maxCopy], encoded[:maxCopy])
     dst[maxCopy] = 0
 }
-
-// ErrTrayUnavailable dipakai hanya bila caller ingin mengecek kegagalan inisialisasi tray.
-var ErrTrayUnavailable = errors.New("System Tray Windows tidak dapat diinisialisasi")

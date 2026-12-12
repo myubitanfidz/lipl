@@ -33,16 +33,11 @@ type SettingsResult struct {
 
 // GetSettings mengembalikan konfigurasi aplikasi aktif saat ini.
 func (a *App) GetSettings() (config.AppConfig, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return config.AppConfig{}, err
     }
-    cfg := a.cfg
-    a.stateMu.RUnlock()
-
-    return cfg, nil
+    return s.cfg, nil
 }
 
 // UpdateSettings memvalidasi perubahan port dan worker, menyimpan ke app.json,
@@ -51,21 +46,12 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return SettingsResult{}, err
     }
-    prevCfg := a.cfg
-    paths := a.paths
-    prevNginx := a.nginx
-    prevPHP := a.php
-    prevMySQL := a.mysql
-    registry := a.registry
-    a.stateMu.RUnlock()
+    nextCfg := s.cfg
 
-    nextCfg := prevCfg
     nextCfg.Version = config.CurrentSchemaVersion
     nextCfg.Ports = config.PortsConfig{
         HTTP:       input.HTTPPort,
@@ -76,6 +62,16 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
     nextCfg.PHPPoolWorkers = input.PHPPoolWorkers
     nextCfg.SyncUserPath = input.SyncUserPath
     nextCfg.MinimizeToTray = input.MinimizeToTray
+
+    return a.applyConfigUpdateLocked(nextCfg, false)
+}
+
+func (a *App) applyConfigUpdateLocked(nextCfg config.AppConfig, forceStartChanged bool) (SettingsResult, error) {
+    s, err := a.snapshot()
+    if err != nil {
+        return SettingsResult{}, err
+    }
+    prevCfg, paths, prevNginx, prevPHP, prevMySQL, registry := s.cfg, s.paths, s.nginx, s.php, s.mysql, s.registry
 
     if err := config.Validate(nextCfg); err != nil {
         return SettingsResult{}, err
@@ -89,12 +85,16 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
     mysqlChanged := prevCfg.Ports.MySQL != nextCfg.Ports.MySQL
     pathToggleChanged := prevCfg.SyncUserPath != nextCfg.SyncUserPath
 
-    restartNginx := nginxChanged && prevNginx.Status().Running
-    restartPHP := phpChanged && prevPHP.Status().Running
-    restartMySQL := mysqlChanged && prevMySQL.Status().Running
+    nginxWasRunning := prevNginx != nil && prevNginx.Status().Running
+    phpWasRunning := prevPHP != nil && prevPHP.Status().Running
+    mysqlWasRunning := prevMySQL != nil && prevMySQL.Status().Running
+
+    restartNginx := nginxChanged && (nginxWasRunning || forceStartChanged)
+    restartPHP := phpChanged && phpWasRunning
+    restartMySQL := mysqlChanged && (mysqlWasRunning || forceStartChanged)
 
     warnings := make([]string, 0)
-    if restartNginx {
+    if nginxChanged && nginxWasRunning {
         if err := prevNginx.Stop(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Stop Nginx: %v", err))
         }
@@ -104,7 +104,7 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
             warnings = append(warnings, fmt.Sprintf("Stop PHP Pool: %v", err))
         }
     }
-    if restartMySQL {
+    if mysqlChanged && mysqlWasRunning {
         if err := prevMySQL.Stop(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Stop MySQL: %v", err))
         }
@@ -183,14 +183,14 @@ func (a *App) UpdateSettings(input SettingsPayload) (SettingsResult, error) {
             restarted = append(restarted, "PHP FastCGI Pool")
         }
     }
-    if restartNginx {
+    if restartNginx && nginx.IsInstalled() {
         if err := nginx.Start(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Start ulang Nginx gagal: %v", err))
         } else {
             restarted = append(restarted, "Nginx")
         }
     }
-    if restartMySQL {
+    if restartMySQL && mysql.IsInstalled() {
         if err := mysql.Start(); err != nil {
             warnings = append(warnings, fmt.Sprintf("Start ulang MySQL gagal: %v", err))
         } else {
@@ -225,24 +225,19 @@ func (a *App) ResetDefaultSettings() (SettingsResult, error) {
 
 // RunHealthCheck menjalankan audit menyeluruh atas kondisi runtime, konfigurasi, dan port.
 func (a *App) RunHealthCheck() (setup.HealthReport, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return setup.HealthReport{}, err
     }
-    binDir := a.paths.BinDir
     in := setup.HealthCheckInput{
-        RuntimeRoot: a.paths.Root,
-        Config:      a.cfg,
-        Nginx:       a.nginx,
-        PHP:         a.php,
-        MySQL:       a.mysql,
-        SSLMgr:      a.sslMgr,
+        RuntimeRoot: s.paths.Root,
+        Config:      s.cfg,
+        Nginx:       s.nginx,
+        PHP:         s.php,
+        MySQL:       s.mysql,
+        SSLMgr:      s.sslMgr,
+        HelperPath:  findHostsHelperPath(s.paths.BinDir),
     }
-    a.stateMu.RUnlock()
-
-    in.HelperPath = findHostsHelperPath(binDir)
     return setup.RunHealthCheck(in), nil
 }
 

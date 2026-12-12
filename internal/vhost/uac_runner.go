@@ -105,14 +105,6 @@ func RunTrustCAElevated(ctx context.Context, helperExePath string, certPath stri
     return runHelperElevated(ctx, helperExePath, []string{"-action", "trust-ca", "-cert-file", absCert})
 }
 
-// RunUntrustCAElevated menghapus sertifikat Root CA lokal dari Windows Trusted Root Store via UAC.
-func RunUntrustCAElevated(ctx context.Context, helperExePath string, commonName string) error {
-    if strings.TrimSpace(commonName) == "" {
-        return errors.New("CommonName Root CA tidak boleh kosong")
-    }
-    return runHelperElevated(ctx, helperExePath, []string{"-action", "untrust-ca", "-ca-name", commonName})
-}
-
 func runHelperElevated(ctx context.Context, helperExePath string, args []string) error {
     if !fileExists(helperExePath) {
         return fmt.Errorf("binary helper hosts tidak ditemukan di %s", helperExePath)

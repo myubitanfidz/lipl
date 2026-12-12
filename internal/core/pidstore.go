@@ -96,19 +96,6 @@ func (s *PIDStore) All() []PIDRecord {
     return result
 }
 
-// Delete menghapus catatan PID berdasarkan ID tanpa memeriksa nomor PID.
-func (s *PIDStore) Delete(id string) error {
-    s.mu.Lock()
-    defer s.mu.Unlock()
-
-    if _, exists := s.records[id]; !exists {
-        return nil
-    }
-
-    delete(s.records, id)
-    return s.saveLocked()
-}
-
 // DeleteIfPID hanya menghapus catatan apabila PID yang tersimpan cocok.
 // Penjagaan ini mencegah goroutine proses lama menghapus PID proses baru saat restart cepat.
 func (s *PIDStore) DeleteIfPID(id string, pid int) error {

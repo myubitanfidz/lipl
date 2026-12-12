@@ -13,8 +13,6 @@ import (
 var AppVersion = "1.3.0"
 
 const (
-    AppName              = "HavenAMP"
-    DefaultInstallDir    = `C:\HavenAMP`
     CurrentSchemaVersion = "1.0.0"
     DefaultHTTPPort      = 80
     DefaultHTTPSPort     = 443

@@ -90,16 +90,11 @@ type LogContent struct {
 
 // GetShareStatus mengembalikan status ketersediaan penyedia tunnel dan daftar sesi tunnel aktif.
 func (a *App) GetShareStatus() (share.Status, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return share.Status{}, err
     }
-    mgr := a.shareMgr
-    a.stateMu.RUnlock()
-
-    return mgr.Status(), nil
+    return s.shareMgr.Status(), nil
 }
 
 // SetShareProvider mengubah penyedia tunnel aktif (cloudflare atau ngrok) dan menyimpannya ke app.json.
@@ -112,19 +107,14 @@ func (a *App) SetShareProvider(provider string) (share.Status, error) {
         return share.Status{}, err
     }
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        initErr := a.initErr
-        a.stateMu.RUnlock()
-        return share.Status{}, initErr
+    s, err := a.snapshot()
+    if err != nil {
+        return share.Status{}, err
     }
-    paths := a.paths
-    nextCfg := a.cfg
-    mgr := a.shareMgr
-    a.stateMu.RUnlock()
+    nextCfg := s.cfg
 
     nextCfg.ShareProvider = norm
-    cfgPath := filepath.Join(paths.Root, "config", "app.json")
+    cfgPath := filepath.Join(s.paths.Root, "config", "app.json")
     if err := config.Save(cfgPath, nextCfg); err != nil {
         return share.Status{}, err
     }
@@ -133,44 +123,34 @@ func (a *App) SetShareProvider(provider string) (share.Status, error) {
     a.cfg.ShareProvider = norm
     a.stateMu.Unlock()
 
-    if err := mgr.SetProvider(norm); err != nil {
+    if err := s.shareMgr.SetProvider(norm); err != nil {
         return share.Status{}, err
     }
-    return mgr.Status(), nil
+    return s.shareMgr.Status(), nil
 }
 
 // DownloadCloudflared mengunduh binary resmi cloudflared-windows-amd64.exe ke runtime/bin/cloudflared.
 func (a *App) DownloadCloudflared() (share.Status, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return share.Status{}, err
     }
-    mgr := a.shareMgr
-    a.stateMu.RUnlock()
-
-    if _, err := mgr.DownloadBinary(context.Background()); err != nil {
+    if _, err := s.shareMgr.DownloadBinary(context.Background()); err != nil {
         return share.Status{}, err
     }
-    return mgr.Status(), nil
+    return s.shareMgr.Status(), nil
 }
 
 // DownloadNgrok mengunduh dan mengekstrak binary resmi ngrok v3 ke runtime/bin/ngrok secara portabel.
 func (a *App) DownloadNgrok() (share.Status, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return share.Status{}, err
     }
-    mgr := a.shareMgr
-    a.stateMu.RUnlock()
-
-    if _, err := mgr.DownloadNgrok(context.Background()); err != nil {
+    if _, err := s.shareMgr.DownloadNgrok(context.Background()); err != nil {
         return share.Status{}, err
     }
-    return mgr.Status(), nil
+    return s.shareMgr.Status(), nil
 }
 
 // SaveNgrokAuthToken memvalidasi serta menyimpan authtoken ngrok ke runtime/etc/ngrok/ngrok.yml dan app.json.
@@ -183,23 +163,18 @@ func (a *App) SaveNgrokAuthToken(token string) (share.Status, error) {
         return share.Status{}, err
     }
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        initErr := a.initErr
-        a.stateMu.RUnlock()
-        return share.Status{}, initErr
+    s, err := a.snapshot()
+    if err != nil {
+        return share.Status{}, err
     }
-    paths := a.paths
-    nextCfg := a.cfg
-    mgr := a.shareMgr
-    a.stateMu.RUnlock()
+    nextCfg := s.cfg
 
-    if err := mgr.ConfigureNgrokAuthToken(validToken); err != nil {
+    if err := s.shareMgr.ConfigureNgrokAuthToken(validToken); err != nil {
         return share.Status{}, err
     }
 
     nextCfg.SetNgrokAuthToken(validToken)
-    cfgPath := filepath.Join(paths.Root, "config", "app.json")
+    cfgPath := filepath.Join(s.paths.Root, "config", "app.json")
     if err := config.Save(cfgPath, nextCfg); err != nil {
         return share.Status{}, err
     }
@@ -208,7 +183,7 @@ func (a *App) SaveNgrokAuthToken(token string) (share.Status, error) {
     a.cfg.SetNgrokAuthToken(validToken)
     a.stateMu.Unlock()
 
-    return mgr.Status(), nil
+    return s.shareMgr.Status(), nil
 }
 
 // StartProjectShare membuka tunnel publik sementara ke vhost lokal proyek memakai penyedia aktif.
@@ -218,19 +193,12 @@ func (a *App) StartProjectShare(projectID string) (share.TunnelInfo, error) {
 
 // StartProjectShareWithProvider membuka tunnel publik sementara ke vhost lokal proyek memakai penyedia pilihan.
 func (a *App) StartProjectShareWithProvider(projectID string, provider string) (share.TunnelInfo, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return share.TunnelInfo{}, err
     }
-    registry := a.registry
-    nginx := a.nginx
-    httpPort := a.cfg.Ports.HTTP
-    httpsPort := a.cfg.Ports.HTTPS
-    cfgProvider := a.cfg.ShareProvider
-    mgr := a.shareMgr
-    a.stateMu.RUnlock()
+    registry, nginx, mgr := s.registry, s.nginx, s.shareMgr
+    httpPort, httpsPort, cfgProvider := s.cfg.Ports.HTTP, s.cfg.Ports.HTTPS, s.cfg.ShareProvider
 
     chosenProvider := strings.TrimSpace(provider)
     if chosenProvider == "" {
@@ -270,30 +238,20 @@ func (a *App) StartProjectShareWithProvider(projectID string, provider string) (
 
 // StopProjectShare menghentikan sesi tunnel publik milik satu proyek.
 func (a *App) StopProjectShare(projectID string) error {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return err
     }
-    mgr := a.shareMgr
-    a.stateMu.RUnlock()
-
-    return mgr.Stop(projectID)
+    return s.shareMgr.Stop(projectID)
 }
 
 // StopAllShares menghentikan seluruh sesi tunnel publik aktif.
 func (a *App) StopAllShares() error {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return err
     }
-    mgr := a.shareMgr
-    a.stateMu.RUnlock()
-
-    return mgr.StopAll()
+    return s.shareMgr.StopAll()
 }
 
 // OpenExternalURL membuka URL publik (khusus skema http:// atau https://) di browser default.
@@ -324,16 +282,11 @@ func validateExternalURL(rawURL string) (string, error) {
 
 // GetSSLStatus mengembalikan status Root CA lokal dan kepercayaannya pada Windows.
 func (a *App) GetSSLStatus() (ssl.Status, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return ssl.Status{}, err
     }
-    sslMgr := a.sslMgr
-    a.stateMu.RUnlock()
-
-    return sslMgr.Status(), nil
+    return s.sslMgr.Status(), nil
 }
 
 // TrustLocalRootCA mencetak Root CA lokal bila belum ada, lalu memasangnya
@@ -342,15 +295,11 @@ func (a *App) TrustLocalRootCA() (ssl.Status, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return ssl.Status{}, err
     }
-    sslMgr := a.sslMgr
-    binDir := a.paths.BinDir
-    a.stateMu.RUnlock()
+    sslMgr, binDir := s.sslMgr, s.paths.BinDir
 
     pair, err := sslMgr.EnsureRootCA()
     if err != nil {
@@ -378,17 +327,11 @@ func (a *App) ToggleProjectSSL(id string, enabled bool) (ProjectSyncResult, erro
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return ProjectSyncResult{}, err
     }
-    registry := a.registry
-    sslMgr := a.sslMgr
-    vhostGen := a.vhostGen
-    nginx := a.nginx
-    a.stateMu.RUnlock()
+    registry, sslMgr, vhostGen, nginx := s.registry, s.sslMgr, s.vhostGen, s.nginx
 
     project, ok := registry.Get(id)
     if !ok {
@@ -423,16 +366,11 @@ func (a *App) ToggleProjectSSL(id string, enabled bool) (ProjectSyncResult, erro
 
 // ListProjects mengembalikan seluruh proyek yang terdaftar lintas folder/drive.
 func (a *App) ListProjects() ([]vhost.Project, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return nil, err
     }
-    registry := a.registry
-    a.stateMu.RUnlock()
-
-    return registry.List(), nil
+    return s.registry.List(), nil
 }
 
 // PickFolderDialog membuka dialog pemilih folder native Windows.
@@ -524,18 +462,11 @@ func (a *App) InstallBinaryZip(zipPath string, activateAfterInstall bool) (insta
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        initErr := a.initErr
-        a.stateMu.RUnlock()
-        return installer.InstallResult{}, initErr
+    s, err := a.snapshot()
+    if err != nil {
+        return installer.InstallResult{}, err
     }
-    cfg := a.cfg
-    paths := a.paths
-    nginx := a.nginx
-    mysql := a.mysql
-    php := a.php
-    a.stateMu.RUnlock()
+    cfg, paths, nginx, mysql, php := s.cfg, s.paths, s.nginx, s.mysql, s.php
 
     var restartDriver drivers.ServiceDriver
     switch info.Kind {
@@ -637,25 +568,17 @@ func (a *App) AddProject(rootPath string, customDomain string) (ProjectSyncResul
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
-        return ProjectSyncResult{}, err
-    }
-    registry := a.registry
-    vhostGen := a.vhostGen
-    nginx := a.nginx
-    paths := a.paths
-    runHosts := a.runHostsHelper
-    a.stateMu.RUnlock()
-
-    project, err := registry.Add(rootPath, customDomain)
+    s, err := a.snapshot()
     if err != nil {
         return ProjectSyncResult{}, err
     }
 
-    result := syncVHostsAndHosts(registry, vhostGen, nginx, paths, runHosts)
+    project, err := s.registry.Add(rootPath, customDomain)
+    if err != nil {
+        return ProjectSyncResult{}, err
+    }
+
+    result := syncVHostsAndHosts(s.registry, s.vhostGen, s.nginx, s.paths, s.runHosts)
     result.Project = &project
     return result, nil
 }
@@ -665,25 +588,17 @@ func (a *App) RelocateProject(id string, newRootPath string) (ProjectSyncResult,
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
-        return ProjectSyncResult{}, err
-    }
-    registry := a.registry
-    vhostGen := a.vhostGen
-    nginx := a.nginx
-    paths := a.paths
-    runHosts := a.runHostsHelper
-    a.stateMu.RUnlock()
-
-    project, err := registry.Relocate(id, newRootPath)
+    s, err := a.snapshot()
     if err != nil {
         return ProjectSyncResult{}, err
     }
 
-    result := syncVHostsAndHosts(registry, vhostGen, nginx, paths, runHosts)
+    project, err := s.registry.Relocate(id, newRootPath)
+    if err != nil {
+        return ProjectSyncResult{}, err
+    }
+
+    result := syncVHostsAndHosts(s.registry, s.vhostGen, s.nginx, s.paths, s.runHosts)
     result.Project = &project
     return result, nil
 }
@@ -694,30 +609,21 @@ func (a *App) RemoveProject(id string) (ProjectSyncResult, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
-        return ProjectSyncResult{}, err
-    }
-    shareMgr := a.shareMgr
-    registry := a.registry
-    vhostGen := a.vhostGen
-    nginx := a.nginx
-    paths := a.paths
-    runHosts := a.runHostsHelper
-    a.stateMu.RUnlock()
-
-    if shareMgr != nil {
-        _ = shareMgr.Stop(id)
-    }
-
-    removed, err := registry.Remove(id)
+    s, err := a.snapshot()
     if err != nil {
         return ProjectSyncResult{}, err
     }
 
-    result := syncVHostsAndHosts(registry, vhostGen, nginx, paths, runHosts)
+    if s.shareMgr != nil {
+        _ = s.shareMgr.Stop(id)
+    }
+
+    removed, err := s.registry.Remove(id)
+    if err != nil {
+        return ProjectSyncResult{}, err
+    }
+
+    result := syncVHostsAndHosts(s.registry, s.vhostGen, s.nginx, s.paths, s.runHosts)
     result.Project = &removed
     return result, nil
 }
@@ -727,20 +633,12 @@ func (a *App) SyncAllVHostsAndHosts() (ProjectSyncResult, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return ProjectSyncResult{}, err
     }
-    registry := a.registry
-    vhostGen := a.vhostGen
-    nginx := a.nginx
-    paths := a.paths
-    runHosts := a.runHostsHelper
-    a.stateMu.RUnlock()
 
-    return syncVHostsAndHosts(registry, vhostGen, nginx, paths, runHosts), nil
+    return syncVHostsAndHosts(s.registry, s.vhostGen, s.nginx, s.paths, s.runHosts), nil
 }
 
 // OpenProjectInBrowser membuka domain proyek di browser default Windows dengan skema HTTP atau HTTPS.
@@ -785,21 +683,11 @@ func (a *App) OpenAdminer() (ActionResult, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return ActionResult{}, err
     }
-    paths := a.paths
-    registry := a.registry
-    vhostGen := a.vhostGen
-    nginx := a.nginx
-    php := a.php
-    httpPort := a.cfg.Ports.HTTP
-    ctx := a.ctx
-    runHosts := a.runHostsHelper
-    a.stateMu.RUnlock()
+    paths, registry, vhostGen, nginx, php, httpPort, ctx, runHosts := s.paths, s.registry, s.vhostGen, s.nginx, s.php, s.cfg.Ports.HTTP, s.ctx, s.runHosts
 
     adminerDir := adminerDirForPaths(paths)
     if !vhost.HasAdminerBinary(adminerDir) {
@@ -854,20 +742,14 @@ func (a *App) OpenAdminer() (ActionResult, error) {
 
 // ListDatabases mengembalikan daftar seluruh database pengguna dari MySQL lokal.
 func (a *App) ListDatabases() ([]db.DatabaseInfo, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return nil, err
     }
-    mysql := a.mysql
-    mgr := a.dbMgr
-    a.stateMu.RUnlock()
-
-    if !mysql.Status().Running {
+    if !s.mysql.Status().Running {
         return []db.DatabaseInfo{}, nil
     }
-    return mgr.ListDatabases(context.Background())
+    return s.dbMgr.ListDatabases(context.Background())
 }
 
 // CreateDatabase membuat database baru pada MySQL lokal.
@@ -907,20 +789,14 @@ func (a *App) ExportDatabaseSQL(dbName string, outFilePath string) error {
 }
 
 func (a *App) requireRunningDBManager() (*db.MySQLManager, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return nil, err
     }
-    mysql := a.mysql
-    mgr := a.dbMgr
-    a.stateMu.RUnlock()
-
-    if !mysql.Status().Running {
+    if !s.mysql.Status().Running {
         return nil, errors.New("MySQL sedang berhenti; nyalakan MySQL terlebih dahulu")
     }
-    return mgr, nil
+    return s.dbMgr, nil
 }
 
 // OpenFolderInExplorer membuka folder tertentu di Windows Explorer.
@@ -1014,19 +890,11 @@ func (a *App) GetDatabaseInfo() (DatabaseOverview, error) {
 
 // GetModulesState membaca versi PHP, daftar ekstensi php.ini, serta kartu modul server.
 func (a *App) GetModulesState() (ModulesState, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return ModulesState{}, err
     }
-    paths := a.paths
-    activeVersion := a.cfg.ActivePHPVersion
-    nginx := a.nginx
-    php := a.php
-    mysql := a.mysql
-    shareMgr := a.shareMgr
-    a.stateMu.RUnlock()
+    paths, activeVersion, nginx, php, mysql, shareMgr := s.paths, s.cfg.ActivePHPVersion, s.nginx, s.php, s.mysql, s.shareMgr
 
     versions, err := sys.ListPHPVersions(paths.PHPDir())
     if err != nil {
@@ -1152,16 +1020,11 @@ func (a *App) SwitchPHPVersion(versionName string) error {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return err
     }
-    php := a.php
-    paths := a.paths
-    cfg := a.cfg
-    a.stateMu.RUnlock()
+    php, paths, cfg := s.php, s.paths, s.cfg
 
     wasRunning := php.Status().Running
     if wasRunning {
@@ -1201,15 +1064,11 @@ func (a *App) TogglePHPExtension(extName string, enabled bool) error {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return err
     }
-    php := a.php
-    paths := a.paths
-    a.stateMu.RUnlock()
+    php, paths := s.php, s.paths
 
     if err := php.InitIfNeeded(); err != nil {
         return err
@@ -1272,15 +1131,12 @@ func (a *App) ClearLog(sourceID string) error {
 
 // InspectCorePorts memeriksa status port TCP inti (HTTP, HTTPS, MySQL, dan pool PHP).
 func (a *App) InspectCorePorts() ([]core.PortStatus, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return nil, err
     }
-    ports := []int{a.cfg.Ports.HTTP, a.cfg.Ports.HTTPS, a.cfg.Ports.MySQL}
-    ports = append(ports, a.php.WorkerPorts()...)
-    a.stateMu.RUnlock()
+    ports := []int{s.cfg.Ports.HTTP, s.cfg.Ports.HTTPS, s.cfg.Ports.MySQL}
+    ports = append(ports, s.php.WorkerPorts()...)
 
     return core.InspectPorts(ports)
 }
@@ -1417,22 +1273,11 @@ func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.Ap
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return updater.ApplyResult{}, err
     }
-    ctx := a.ctx
-    paths := a.paths
-    cfg := a.cfg
-    nginx := a.nginx
-    php := a.php
-    mysql := a.mysql
-    shareMgr := a.shareMgr
-    pm := a.pm
-    versionCache := a.versionCache
-    a.stateMu.RUnlock()
+    ctx, paths, cfg, nginx, php, mysql, shareMgr, pm, versionCache := s.ctx, s.paths, s.cfg, s.nginx, s.php, s.mysql, s.shareMgr, s.pm, s.versionCache
 
     emitProgress := func(ev updater.ProgressEvent) {
         if ctx != nil {
@@ -1448,6 +1293,17 @@ func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.Ap
     }
 
     workDir := filepath.Join(paths.TmpDir, "update", fmt.Sprintf("run-%d", time.Now().UnixNano()))
+    keepWorkDir := false
+    defer func() {
+        if !keepWorkDir {
+            _ = os.RemoveAll(workDir)
+        }
+    }()
+    fail := func(err error) (updater.ApplyResult, error) {
+        emitStage("error", err.Error(), 0)
+        return updater.ApplyResult{}, err
+    }
+
     safeName := sanitizeUpdateAssetName(assetName)
     zipPath := filepath.Join(workDir, safeName)
 
@@ -1462,40 +1318,27 @@ func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.Ap
     emitStage("validating", "Memverifikasi manifest checksums.sha256...", 2)
     latest, err := client.CheckLatest(dlCtx)
     if err != nil {
-        _ = os.RemoveAll(workDir)
-        emitStage("error", err.Error(), 0)
-        return updater.ApplyResult{}, fmt.Errorf("gagal memeriksa rilis terbaru untuk verifikasi SHA256: %w", err)
+        return fail(fmt.Errorf("gagal memeriksa rilis terbaru untuk verifikasi SHA256: %w", err))
     }
     if strings.TrimSpace(latest.ChecksumsURL) == "" {
-        err := errors.New("rilis tidak menyertakan manifest checksums.sha256")
-        _ = os.RemoveAll(workDir)
-        emitStage("error", err.Error(), 0)
-        return updater.ApplyResult{}, err
+        return fail(errors.New("rilis tidak menyertakan manifest checksums.sha256"))
     }
     checksums, err := client.FetchChecksums(dlCtx, latest.ChecksumsURL)
     if err != nil {
-        _ = os.RemoveAll(workDir)
-        emitStage("error", err.Error(), 0)
-        return updater.ApplyResult{}, fmt.Errorf("gagal mengunduh manifest checksums.sha256: %w", err)
+        return fail(fmt.Errorf("gagal mengunduh manifest checksums.sha256: %w", err))
     }
     expectedSHA256, err := updater.LookupChecksum(checksums, assetName)
     if err != nil {
-        _ = os.RemoveAll(workDir)
-        emitStage("error", err.Error(), 0)
-        return updater.ApplyResult{}, err
+        return fail(err)
     }
 
     if err := client.DownloadAsset(dlCtx, downloadURL, zipPath, expectedSHA256, emitProgress); err != nil {
-        _ = os.RemoveAll(workDir)
-        emitStage("error", err.Error(), 0)
-        return updater.ApplyResult{}, err
+        return fail(err)
     }
 
     staged, err := updater.StageAndValidateZip(zipPath, workDir, emitProgress)
     if err != nil {
-        _ = os.RemoveAll(workDir)
-        emitStage("error", err.Error(), 0)
-        return updater.ApplyResult{}, err
+        return fail(err)
     }
 
     hasComp := func(target updater.ComponentKind) bool {
@@ -1508,8 +1351,6 @@ func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.Ap
     }
 
     if !staged.HasCoreExe {
-        defer os.RemoveAll(workDir)
-
         var stoppedDrivers []drivers.ServiceDriver
         restartStopped := func() ([]string, error) {
             var restarted []string
@@ -1542,9 +1383,7 @@ func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.Ap
             if err := item.driver.Stop(); err != nil {
                 _, _ = restartStopped()
                 a.refreshTrayTooltip()
-                stopErr := fmt.Errorf("gagal menghentikan %s sebelum pembaruan: %w", item.driver.DisplayName(), err)
-                emitStage("error", stopErr.Error(), 0)
-                return updater.ApplyResult{}, stopErr
+                return fail(fmt.Errorf("gagal menghentikan %s sebelum pembaruan: %w", item.driver.DisplayName(), err))
             }
             stoppedDrivers = append(stoppedDrivers, item.driver)
         }
@@ -1554,8 +1393,7 @@ func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.Ap
         if err != nil {
             _, _ = restartStopped()
             a.refreshTrayTooltip()
-            emitStage("error", err.Error(), 0)
-            return updater.ApplyResult{}, err
+            return fail(err)
         }
 
         if versionCache != nil {
@@ -1577,15 +1415,13 @@ func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.Ap
                 if _, err := sys.SwitchPHPVersion(paths.PHPDir(), staged.PHPVersion); err != nil {
                     _, _ = restartStopped()
                     a.refreshTrayTooltip()
-                    emitStage("error", err.Error(), 0)
-                    return updater.ApplyResult{}, fmt.Errorf("komponen PHP diperbarui, tetapi gagal menyelaraskan junction aktif: %w", err)
+                    return fail(fmt.Errorf("komponen PHP diperbarui, tetapi gagal menyelaraskan junction aktif: %w", err))
                 }
                 if php != nil {
                     if err := php.InitIfNeeded(); err != nil {
                         _, _ = restartStopped()
                         a.refreshTrayTooltip()
-                        emitStage("error", err.Error(), 0)
-                        return updater.ApplyResult{}, fmt.Errorf("komponen PHP diperbarui, tetapi inisialisasi php.ini gagal: %w", err)
+                        return fail(fmt.Errorf("komponen PHP diperbarui, tetapi inisialisasi php.ini gagal: %w", err))
                     }
                 }
                 if cfg.ActivePHPVersion == "" {
@@ -1643,33 +1479,26 @@ func (a *App) ApplyUpdateAsset(assetName string, downloadURL string) (updater.Ap
     if len(staged.Components) > 0 {
         applied, err = updater.ApplyRuntimeComponents(staged, filepath.Dir(paths.Root), paths.Root, vhost.EnsureAdminerAssets)
         if err != nil {
-            _ = os.RemoveAll(workDir)
-            emitStage("error", err.Error(), 0)
-            return updater.ApplyResult{}, err
+            return fail(err)
         }
     }
 
     exePath, err := os.Executable()
     if err != nil {
-        _ = os.RemoveAll(workDir)
-        emitStage("error", err.Error(), 0)
-        return updater.ApplyResult{}, fmt.Errorf("gagal menentukan path executable: %w", err)
+        return fail(fmt.Errorf("gagal menentukan path executable: %w", err))
     }
     appDir := filepath.Dir(exePath)
 
     pid := os.Getpid()
     scriptPath, manifestPath, err := updater.WriteUpdateHelper(workDir, appDir, exePath, staged.CoreStageDir, pid)
     if err != nil {
-        _ = os.RemoveAll(workDir)
-        emitStage("error", err.Error(), 0)
-        return updater.ApplyResult{}, err
+        return fail(err)
     }
 
     if err := updater.LaunchUpdateHelper(scriptPath, manifestPath, pid); err != nil {
-        _ = os.RemoveAll(workDir)
-        emitStage("error", err.Error(), 0)
-        return updater.ApplyResult{}, err
+        return fail(err)
     }
+    keepWorkDir = true
 
     emitStage("restarting", "Pembaruan siap diterapkan. Aplikasi akan dimulai ulang...", 100)
     go func() {
@@ -1697,16 +1526,12 @@ func sanitizeUpdateAssetName(assetName string) string {
 }
 
 func (a *App) registeredProjectRoots() ([]string, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return nil, err
     }
-    registry := a.registry
-    a.stateMu.RUnlock()
 
-    projects := registry.List()
+    projects := s.registry.List()
     roots := make([]string, 0, len(projects))
     for _, p := range projects {
         roots = append(roots, p.RootPath)
@@ -1759,15 +1584,11 @@ func (a *App) GetPHPQuickConfig() (sys.PHPQuickConfig, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return sys.PHPQuickConfig{}, err
     }
-    php := a.php
-    paths := a.paths
-    a.stateMu.RUnlock()
+    php, paths := s.php, s.paths
 
     if err := php.InitIfNeeded(); err != nil {
         return sys.PHPQuickConfig{}, err
@@ -1781,15 +1602,11 @@ func (a *App) UpdatePHPQuickConfig(input sys.PHPQuickConfig) (sys.PHPQuickConfig
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return sys.PHPQuickConfig{}, err
     }
-    php := a.php
-    paths := a.paths
-    a.stateMu.RUnlock()
+    php, paths := s.php, s.paths
 
     if err := php.InitIfNeeded(); err != nil {
         return sys.PHPQuickConfig{}, err
@@ -1810,19 +1627,11 @@ func (a *App) UpdatePHPQuickConfig(input sys.PHPQuickConfig) (sys.PHPQuickConfig
 
 // GetPortConflicts mendeteksi konflik port aktif layanan inti terhadap proses Windows lain.
 func (a *App) GetPortConflicts() ([]core.PortConflictInfo, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return nil, err
     }
-    cfg := a.cfg
-    paths := a.paths
-    php := a.php
-    nginx := a.nginx
-    mysql := a.mysql
-    registry := a.registry
-    a.stateMu.RUnlock()
+    cfg, paths, php, nginx, mysql, registry := s.cfg, s.paths, s.php, s.nginx, s.mysql, s.registry
 
     checkHTTPS := false
     if registry != nil {
@@ -1855,19 +1664,11 @@ func (a *App) SwitchToSafePorts() (SettingsResult, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return SettingsResult{}, err
     }
-    prevCfg := a.cfg
-    paths := a.paths
-    prevNginx := a.nginx
-    prevPHP := a.php
-    prevMySQL := a.mysql
-    registry := a.registry
-    a.stateMu.RUnlock()
+    prevCfg, paths, prevNginx, prevPHP, prevMySQL := s.cfg, s.paths, s.nginx, s.php, s.mysql
 
     var phpPorts []int
     if prevPHP != nil {
@@ -1895,84 +1696,7 @@ func (a *App) SwitchToSafePorts() (SettingsResult, error) {
     nextCfg.Ports.HTTPS = plan.HTTPS
     nextCfg.Ports.MySQL = plan.MySQL
 
-    if err := config.Validate(nextCfg); err != nil {
-        return SettingsResult{}, err
-    }
-
-    nginxChanged := prevCfg.Ports.HTTP != nextCfg.Ports.HTTP || prevCfg.Ports.HTTPS != nextCfg.Ports.HTTPS
-    mysqlChanged := prevCfg.Ports.MySQL != nextCfg.Ports.MySQL
-
-    warnings := make([]string, 0)
-    if nginxChanged && prevNginx != nil && prevNginx.Status().Running {
-        if err := prevNginx.Stop(); err != nil {
-            warnings = append(warnings, fmt.Sprintf("Stop Nginx: %v", err))
-        }
-    }
-    if mysqlChanged && prevMySQL != nil && prevMySQL.Status().Running {
-        if err := prevMySQL.Stop(); err != nil {
-            warnings = append(warnings, fmt.Sprintf("Stop MySQL: %v", err))
-        }
-    }
-
-    cfgPath := filepath.Join(paths.Root, "config", "app.json")
-    if err := config.Save(cfgPath, nextCfg); err != nil {
-        return SettingsResult{}, err
-    }
-
-    a.stateMu.Lock()
-    a.cfg = nextCfg
-    if err := a.rebuildVHostGeneratorLocked(); err != nil {
-        a.stateMu.Unlock()
-        return SettingsResult{}, err
-    }
-    a.rebuildDriversLocked()
-    nginx := a.nginx
-    mysql := a.mysql
-    vhostGen := a.vhostGen
-    a.stateMu.Unlock()
-
-    if nginxChanged {
-        if nginx.IsInstalled() || pathExists(paths.NginxConfFile()) {
-            if err := nginx.WriteConfig(); err != nil {
-                warnings = append(warnings, fmt.Sprintf("Tulis ulang nginx.conf: %v", err))
-            }
-        }
-        if vhostGen != nil && registry != nil {
-            if err := vhostGen.SyncAll(registry.List()); err != nil {
-                warnings = append(warnings, fmt.Sprintf("Sinkronisasi vhost Nginx: %v", err))
-            }
-        }
-    }
-    if mysqlChanged {
-        if mysql.IsInstalled() || pathExists(paths.MySQLConfFile()) {
-            if err := mysql.WriteConfig(); err != nil {
-                warnings = append(warnings, fmt.Sprintf("Tulis ulang my.ini: %v", err))
-            }
-        }
-    }
-
-    restarted := make([]string, 0, 2)
-    if nginxChanged && nginx.IsInstalled() {
-        if err := nginx.Start(); err != nil {
-            warnings = append(warnings, fmt.Sprintf("Start Nginx: %v", err))
-        } else {
-            restarted = append(restarted, "Nginx")
-        }
-    }
-    if mysqlChanged && mysql.IsInstalled() {
-        if err := mysql.Start(); err != nil {
-            warnings = append(warnings, fmt.Sprintf("Start MySQL: %v", err))
-        } else {
-            restarted = append(restarted, "MySQL")
-        }
-    }
-
-    a.refreshTrayTooltip()
-    return SettingsResult{
-        Config:    nextCfg,
-        Restarted: restarted,
-        Warnings:  warnings,
-    }, nil
+    return a.applyConfigUpdateLocked(nextCfg, true)
 }
 
 // IsRootCATrusted mengembalikan status apakah Root CA HavenAMP sudah dipercaya oleh store Windows.
@@ -1998,18 +1722,11 @@ func (a *App) GetDefaultProjectsDir() string {
 
 // CreateProject membuat proyek baru (starter, empty, atau laravel) beserta auto-DB dan sinkronisasi vhost.
 func (a *App) CreateProject(req project.CreateRequest) (project.CreateResult, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return project.CreateResult{}, err
     }
-    baseCtx := a.ctx
-    paths := a.paths
-    cfg := a.cfg
-    registry := a.registry
-    php := a.php
-    a.stateMu.RUnlock()
+    baseCtx, paths, cfg, registry, php := s.ctx, s.paths, s.cfg, s.registry, s.php
 
     emitCtx := baseCtx
     if baseCtx == nil {

@@ -107,26 +107,6 @@ func ParsePHPExtensions(iniPath string, phpDir string) ([]PHPExtension, error) {
     return result, nil
 }
 
-// EnsureExtensionDir memastikan direktif extension_dir = "ext" aktif pada php.ini Windows
-// agar ekstensi yang dinyalakan bisa menemukan file DLL di folder ext/.
-func EnsureExtensionDir(iniPath string) (bool, error) {
-    raw, err := os.ReadFile(iniPath)
-    if err != nil {
-        return false, fmt.Errorf("gagal membaca php.ini %s: %w", iniPath, err)
-    }
-
-    lines, sep := splitLinesPreserveEnding(string(raw))
-    lines, changed := ensureExtensionDirLines(lines)
-    if !changed {
-        return false, nil
-    }
-
-    if err := writeTextAtomic(iniPath, strings.Join(lines, sep)); err != nil {
-        return false, fmt.Errorf("gagal menyimpan extension_dir pada php.ini: %w", err)
-    }
-    return true, nil
-}
-
 // EnsurePHPDevDefaults mengaktifkan extension_dir = "ext" serta menyelaraskan batas
 // unggahan dan revalidate_freq OPcache hanya bila masih memakai nilai bawaan PHP.
 func EnsurePHPDevDefaults(iniPath string) (bool, error) {

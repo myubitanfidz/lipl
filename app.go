@@ -82,6 +82,47 @@ func NewApp() *App {
     return newAppWithRuntimeRoot(resolveRuntimeRoot())
 }
 
+type appSnapshot struct {
+    ctx          context.Context
+    paths        drivers.RuntimePaths
+    cfg          config.AppConfig
+    pm           *core.ProcessManager
+    nginx        *drivers.NginxDriver
+    php          *drivers.PHPDriver
+    mysql        *drivers.MySQLDriver
+    dbMgr        *db.MySQLManager
+    registry     *vhost.Registry
+    vhostGen     *vhost.NginxGenerator
+    sslMgr       *ssl.Manager
+    shareMgr     *share.Manager
+    versionCache *drivers.BinaryVersionCache
+    runHosts     func(ctx context.Context, helperExePath string, tmpDir string, domains []string) error
+}
+
+func (a *App) snapshot() (appSnapshot, error) {
+    a.stateMu.RLock()
+    defer a.stateMu.RUnlock()
+    if a.initErr != nil {
+        return appSnapshot{}, a.initErr
+    }
+    return appSnapshot{
+        ctx:          a.ctx,
+        paths:        a.paths,
+        cfg:          a.cfg,
+        pm:           a.pm,
+        nginx:        a.nginx,
+        php:          a.php,
+        mysql:        a.mysql,
+        dbMgr:        a.dbMgr,
+        registry:     a.registry,
+        vhostGen:     a.vhostGen,
+        sslMgr:       a.sslMgr,
+        shareMgr:     a.shareMgr,
+        versionCache: a.versionCache,
+        runHosts:     a.runHostsHelper,
+    }, nil
+}
+
 func newAppWithRuntimeRoot(runtimeRoot string) *App {
     app := &App{
         runtimeRoot:  runtimeRoot,
@@ -188,16 +229,13 @@ func (a *App) SetMinimizeToTray(enabled bool) error {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return err
     }
-    nextCfg := a.cfg
+    nextCfg := s.cfg
     nextCfg.MinimizeToTray = enabled
-    cfgPath := filepath.Join(a.paths.Root, "config", "app.json")
-    a.stateMu.RUnlock()
+    cfgPath := filepath.Join(s.paths.Root, "config", "app.json")
 
     if err := config.Save(cfgPath, nextCfg); err != nil {
         return err
@@ -250,7 +288,7 @@ func (a *App) initializeLocked() error {
     if err := a.rebuildVHostGeneratorLocked(); err != nil {
         return err
     }
-    _, _ = vhost.EnsureAdminerAssets(a.adminerDirLocked())
+    _, _ = vhost.EnsureAdminerAssets(adminerDirForPaths(a.paths))
 
     a.rebuildDriversLocked()
     return nil
@@ -261,7 +299,7 @@ func (a *App) rebuildVHostGeneratorLocked() error {
         SitesEnabledDir: a.paths.NginxSitesEnabledDir(),
         NginxConfDir:    a.paths.NginxConfDir(),
         SSLDir:          filepath.Join(a.paths.EtcDir, "ssl"),
-        AdminerDir:      a.adminerDirLocked(),
+        AdminerDir:      adminerDirForPaths(a.paths),
         AdminerDomain:   vhost.DefaultAdminerDomain,
         HTTPPort:        a.cfg.Ports.HTTP,
         HTTPSPort:       a.cfg.Ports.HTTPS,
@@ -314,10 +352,6 @@ func (a *App) rebuildDriversLocked() {
     if a.versionCache != nil {
         a.versionCache.Reset()
     }
-}
-
-func (a *App) adminerDirLocked() string {
-    return filepath.Join(a.paths.BinDir, "adminer")
 }
 
 // SetTrayIcon menyematkan byte icon.ico ke App agar System Tray tetap memakai logo HavenAMP
@@ -420,20 +454,11 @@ func (a *App) refreshTrayTooltip() {
 
 // GetDashboardState mengembalikan kondisi terbaru seluruh layanan dan kesiapan runtime.
 func (a *App) GetDashboardState() (DashboardState, error) {
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return DashboardState{}, err
     }
-    paths := a.paths
-    cfg := a.cfg
-    nginx := a.nginx
-    php := a.php
-    mysql := a.mysql
-    registry := a.registry
-    verCache := a.versionCache
-    a.stateMu.RUnlock()
+    paths, cfg, nginx, php, mysql, registry, verCache := s.paths, s.cfg, s.nginx, s.php, s.mysql, s.registry, s.versionCache
 
     nginxSt := nginx.Status()
     phpSt := php.Status()
@@ -496,16 +521,11 @@ func (a *App) RunFirstTimeSetup() (setup.Report, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return setup.Report{}, err
     }
-    runtimeRoot := a.paths.Root
-    registry := a.registry
-    prevPHP := a.php
-    a.stateMu.RUnlock()
+    runtimeRoot, registry, prevPHP := s.paths.Root, s.registry, s.php
 
     report, err := setup.Run(setup.Options{
         RuntimeRoot: runtimeRoot,
@@ -536,16 +556,12 @@ func (a *App) StartAllServices() (ActionResult, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return ActionResult{}, err
     }
-    vhostGen := a.vhostGen
-    registry := a.registry
-    ordered := []drivers.ServiceDriver{a.php, a.nginx, a.mysql}
-    a.stateMu.RUnlock()
+    vhostGen, registry := s.vhostGen, s.registry
+    ordered := []drivers.ServiceDriver{s.php, s.nginx, s.mysql}
 
     if vhostGen != nil && registry != nil {
         _ = vhostGen.SyncAll(registry.List())
@@ -611,16 +627,13 @@ func (a *App) StopAllServices() (ActionResult, error) {
     a.opMu.Lock()
     defer a.opMu.Unlock()
 
-    a.stateMu.RLock()
-    if a.initErr != nil {
-        err := a.initErr
-        a.stateMu.RUnlock()
+    s, err := a.snapshot()
+    if err != nil {
         return ActionResult{}, err
     }
-    shareMgr := a.shareMgr
-    ordered := []drivers.ServiceDriver{a.nginx, a.php, a.mysql}
-    pm := a.pm
-    a.stateMu.RUnlock()
+    shareMgr := s.shareMgr
+    ordered := []drivers.ServiceDriver{s.nginx, s.php, s.mysql}
+    pm := s.pm
 
     slotWarnings := make([]string, 1+len(ordered))
     var wg sync.WaitGroup
@@ -883,8 +896,7 @@ func (a *App) emitPortConflictIfAny(err error) {
         return
     }
 
-    info := pce.Info
-    if info.SuggestedPort == 0 {
+    if needSuggest {
         var phpPorts []int
         if php != nil {
             phpPorts = php.WorkerPorts()
@@ -899,15 +911,20 @@ func (a *App) emitPortConflictIfAny(err error) {
             core.DefaultRuntimeBinDirs(paths.BinDir),
             nil,
         ); detErr == nil {
-            for _, c := range conflicts {
-                if c.Port == info.Port {
-                    info.SuggestedPort = c.SuggestedPort
-                    break
+            for i := range infos {
+                if infos[i].SuggestedPort != 0 {
+                    continue
+                }
+                for _, c := range conflicts {
+                    if c.Port == infos[i].Port {
+                        infos[i].SuggestedPort = c.SuggestedPort
+                        break
+                    }
                 }
             }
         }
     }
-    wailsRuntime.EventsEmit(ctx, "havenamp:port-conflict", []core.PortConflictInfo{info})
+    wailsRuntime.EventsEmit(ctx, "havenamp:port-conflict", infos)
 }
 
 func (a *App) warmBinaryVersionsAsync(paths drivers.RuntimePaths, nginx, mysql bool) {
