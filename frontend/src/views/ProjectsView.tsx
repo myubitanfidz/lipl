@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { NewProjectModal } from "../components/NewProjectModal";
 import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
@@ -67,7 +67,7 @@ interface ProjectsViewProps {
   windowVisible?: boolean;
 }
 
-export function ProjectsView({
+export const ProjectsView = memo(function ProjectsView({
   droppedPaths,
   onConsumeDrop,
   onRefreshDashboard,
@@ -104,15 +104,14 @@ export function ProjectsView({
 
   const loadData = useCallback(async () => {
     try {
-      const [list, ssl, share, trusted] = await Promise.all([
+      const [list, ssl, share] = await Promise.all([
         havenampApi.ListProjects(),
         havenampApi.GetSSLStatus(),
         havenampApi.GetShareStatus(),
-        havenampApi.IsRootCATrusted().catch(() => null),
       ]);
       setProjects(list);
       setSSLStatus(ssl);
-      setRootCATrusted(trusted ?? ssl.rootTrusted);
+      setRootCATrusted(ssl.rootTrusted);
       applyShareStatus(share);
     } catch (err) {
       onNotify("err", formatError(err));
@@ -158,30 +157,18 @@ export function ProjectsView({
       return;
     }
 
-    const pollShare = async () => {
-      if (shareInFlightRef.current || document.hidden || !windowVisible) {
-        return;
-      }
-      shareInFlightRef.current = true;
-      try {
-        const next = await havenampApi.GetShareStatus();
-        applyShareStatus(next);
-      } catch {
-        // Abaikan error polling latar belakang sementara.
-      } finally {
-        shareInFlightRef.current = false;
-      }
-    };
-
-    if (wasHiddenRef.current) {
-      wasHiddenRef.current = false;
-      void pollShare();
+    if (!wasHiddenRef.current || shareInFlightRef.current || document.hidden) {
+      return;
     }
-
-    const timer = window.setInterval(() => {
-      void pollShare();
-    }, 5000);
-    return () => window.clearInterval(timer);
+    wasHiddenRef.current = false;
+    shareInFlightRef.current = true;
+    void havenampApi
+      .GetShareStatus()
+      .then((next) => applyShareStatus(next))
+      .catch(() => {})
+      .finally(() => {
+        shareInFlightRef.current = false;
+      });
   }, [applyShareStatus, windowVisible]);
 
   const tunnelByProject = useMemo(() => {
@@ -241,9 +228,8 @@ export function ProjectsView({
     try {
       const next = await havenampApi.TrustLocalRootCA();
       setSSLStatus(next);
-      const trusted = await havenampApi.IsRootCATrusted().catch(() => next.rootTrusted);
-      setRootCATrusted(trusted);
-      if (trusted || next.rootTrusted) {
+      setRootCATrusted(next.rootTrusted);
+      if (next.rootTrusted) {
         onNotify("ok", "Root CA lokal HavenAMP berhasil dipasang ke Windows Trusted Root Store.");
       } else {
         onNotify("warn", "Root CA tercetak, tetapi belum terdeteksi di Windows Root Store.");
@@ -1189,4 +1175,4 @@ export function ProjectsView({
       />
     </div>
   );
-}
+});

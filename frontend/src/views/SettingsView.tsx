@@ -1,8 +1,9 @@
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { HavenAMPLogo } from "../components/HavenAMPLogo";
 import { PortConflictBanner } from "../components/PortConflictBanner";
 import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
+  AppConfig,
   HealthReport,
   PHPQuickConfig,
   PortConflictInfo,
@@ -13,16 +14,26 @@ import { ModulesView } from "./ModulesView";
 
 interface SettingsViewProps {
   runtimeRoot: string;
-  appVersion?: string;
-  droppedZipPath?: string | null;
-  onConsumeZipDrop?: () => void;
+  appVersion: string;
+  droppedZipPath: string | null;
+  onConsumeZipDrop: () => void;
   onRefreshDashboard: () => Promise<void>;
-  onOpenUpdater?: () => void;
-  onNavigateProjects?: () => void;
+  onOpenUpdater: () => void;
+  onNavigateProjects: () => void;
   onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
 }
 
-const noop = () => {};
+function configToForm(cfg: AppConfig): SettingsPayload {
+  return {
+    httpPort: cfg.ports.http,
+    httpsPort: cfg.ports.https,
+    mysqlPort: cfg.ports.mysql,
+    phpCgiBasePort: cfg.ports.phpCgiBase,
+    phpPoolWorkers: cfg.phpPoolWorkers,
+    syncUserPath: cfg.syncUserPath,
+    minimizeToTray: cfg.minimizeToTray,
+  };
+}
 
 const DEFAULT_FORM: SettingsPayload = {
   httpPort: 80,
@@ -117,7 +128,7 @@ const DOWNLOAD_SOURCES: DownloadSourceItem[] = [
   },
 ];
 
-export function SettingsView({
+export const SettingsView = memo(function SettingsView({
   runtimeRoot,
   appVersion,
   droppedZipPath,
@@ -148,16 +159,7 @@ export function SettingsView({
 
   const loadSettings = useCallback(async () => {
     try {
-      const cfg = await havenampApi.GetSettings();
-      setForm({
-        httpPort: cfg.ports.http,
-        httpsPort: cfg.ports.https,
-        mysqlPort: cfg.ports.mysql,
-        phpCgiBasePort: cfg.ports.phpCgiBase,
-        phpPoolWorkers: cfg.phpPoolWorkers,
-        syncUserPath: cfg.syncUserPath,
-        minimizeToTray: cfg.minimizeToTray,
-      });
+      setForm(configToForm(await havenampApi.GetSettings()));
     } catch (err) {
       onNotify("err", formatError(err));
     }
@@ -236,15 +238,7 @@ export function SettingsView({
     setBusyKey("reset");
     try {
       const res = await havenampApi.ResetDefaultSettings();
-      setForm({
-        httpPort: res.config.ports.http,
-        httpsPort: res.config.ports.https,
-        mysqlPort: res.config.ports.mysql,
-        phpCgiBasePort: res.config.ports.phpCgiBase,
-        phpPoolWorkers: res.config.phpPoolWorkers,
-        syncUserPath: res.config.syncUserPath,
-        minimizeToTray: res.config.minimizeToTray,
-      });
+      setForm(configToForm(res.config));
       await onRefreshDashboard();
       await Promise.all([runHealthCheck(), loadPortConflicts()]);
       onNotify("ok", "Pengaturan dikembalikan ke nilai bawaan (80, 443, 3306, 9001, 4 worker).");
@@ -275,15 +269,7 @@ export function SettingsView({
 
   const handleConflictsResolved = async (res: SettingsResult) => {
     if (res?.config?.ports) {
-      setForm({
-        httpPort: res.config.ports.http,
-        httpsPort: res.config.ports.https,
-        mysqlPort: res.config.ports.mysql,
-        phpCgiBasePort: res.config.ports.phpCgiBase,
-        phpPoolWorkers: res.config.phpPoolWorkers,
-        syncUserPath: res.config.syncUserPath,
-        minimizeToTray: res.config.minimizeToTray,
-      });
+      setForm(configToForm(res.config));
     } else {
       await loadSettings();
     }
@@ -325,9 +311,8 @@ export function SettingsView({
     setBusyKey("trust-ca");
     try {
       const next = await havenampApi.TrustLocalRootCA();
-      const trusted = await havenampApi.IsRootCATrusted().catch(() => next.rootTrusted);
       await Promise.all([runHealthCheck(), onRefreshDashboard()]);
-      if (trusted || next.rootTrusted) {
+      if (next.rootTrusted) {
         onNotify("ok", "Root CA lokal HavenAMP berhasil dipasang ke Windows Trusted Root Store.");
       } else {
         onNotify("warn", "Root CA tercetak, tetapi belum terdeteksi di Windows Root Store.");
@@ -397,9 +382,8 @@ export function SettingsView({
 
       {tab === "modules" ? (
         <ModulesView
-          embedded
-          droppedZipPath={droppedZipPath ?? null}
-          onConsumeZipDrop={onConsumeZipDrop ?? noop}
+          droppedZipPath={droppedZipPath}
+          onConsumeZipDrop={onConsumeZipDrop}
           onRefreshDashboard={handleModulesRefresh}
           onNotify={onNotify}
         />
@@ -952,4 +936,4 @@ export function SettingsView({
       </dialog>
     </div>
   );
-}
+});

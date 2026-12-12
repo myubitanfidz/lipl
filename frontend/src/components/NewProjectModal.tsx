@@ -175,16 +175,22 @@ export function NewProjectModal({
       }
       setProgressMeta({ stage: payload.stage, percent: payload.percent });
       if (payload.line) {
-        setLogs((prev) => [...prev, payload.line]);
+        setLogs((prev) => {
+          const next = [...prev, payload.line];
+          return next.length > 400 ? next.slice(next.length - 400) : next;
+        });
       }
     });
   }, [open, creating]);
 
   useEffect(() => {
-    const el = logBoxRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
+    const id = window.requestAnimationFrame(() => {
+      const el = logBoxRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+    return () => window.cancelAnimationFrame(id);
   }, [logs]);
 
   const handleNameChange = (nextValue: string) => {

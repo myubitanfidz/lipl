@@ -22,7 +22,6 @@ interface WindowVisibilityEvent {
 export default function App() {
   const [page, setPage] = useState<NavPage>("home");
   const [dashboard, setDashboard] = useState<DashboardState | null>(null);
-  const [appVersion, setAppVersion] = useState("");
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [droppedPaths, setDroppedPaths] = useState<string[]>([]);
   const [droppedSQLPath, setDroppedSQLPath] = useState<string | null>(null);
@@ -41,17 +40,6 @@ export default function App() {
 
   const notify = useCallback((tone: ToastTone, message: string) => {
     toastRef.current?.show(tone, message);
-  }, []);
-
-  useEffect(() => {
-    havenampApi
-      .GetAppVersion()
-      .then((ver) => {
-        if (ver) {
-          setAppVersion(ver);
-        }
-      })
-      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -174,7 +162,11 @@ export default function App() {
     havenampApi.QuitApp().catch((err) => notify("err", formatError(err)));
   }, [notify]);
 
-  const currentAppVersion = dashboard?.appVersion || appVersion;
+  const handleOpenUpdater = useCallback(() => setUpdateModalOpen(true), []);
+  const handleCloseUpdater = useCallback(() => setUpdateModalOpen(false), []);
+  const handleNavigateProjects = useCallback(() => setPage("projects"), []);
+
+  const currentAppVersion = dashboard?.appVersion || "";
 
   return (
     <div className="app-shell">
@@ -185,7 +177,7 @@ export default function App() {
         appVersion={currentAppVersion}
         coldStartMs={coldStartMs}
         onToggleMinimizeToTray={handleToggleMinimizeToTray}
-        onOpenUpdater={() => setUpdateModalOpen(true)}
+        onOpenUpdater={handleOpenUpdater}
         onQuitApp={handleQuitApp}
       />
 
@@ -224,8 +216,8 @@ export default function App() {
               droppedZipPath={droppedZipPath}
               onConsumeZipDrop={consumeZipDrop}
               onRefreshDashboard={refreshDashboard}
-              onOpenUpdater={() => setUpdateModalOpen(true)}
-              onNavigateProjects={() => setPage("projects")}
+              onOpenUpdater={handleOpenUpdater}
+              onNavigateProjects={handleNavigateProjects}
               onNotify={notify}
             />
           )}
@@ -235,8 +227,8 @@ export default function App() {
       <UpdateModal
         open={updateModalOpen}
         currentVersion={currentAppVersion}
-        onClose={() => setUpdateModalOpen(false)}
-        onUpdated={() => refreshDashboard()}
+        onClose={handleCloseUpdater}
+        onUpdated={refreshDashboard}
         onNotify={notify}
       />
 

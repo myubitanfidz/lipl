@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
   UpdateAsset,
@@ -55,7 +55,7 @@ function isOutsideDialog(e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLD
 }
 
 /** Modal native <dialog> untuk memeriksa rilis terbaru dan menerapkan pembaruan HavenAMP. */
-export function UpdateModal({
+export const UpdateModal = memo(function UpdateModal({
   open,
   currentVersion,
   onClose,
@@ -357,4 +357,4 @@ export function UpdateModal({
       </div>
     </dialog>
   );
-}
+});

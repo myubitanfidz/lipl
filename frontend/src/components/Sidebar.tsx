@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { DashboardState, NavPage } from "../types/havenamp";
 import { HavenAMPLogo } from "./HavenAMPLogo";
 
@@ -20,7 +21,7 @@ const NAV_ITEMS: Array<{ id: NavPage; label: string }> = [
   { id: "settings", label: "Settings" },
 ];
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   activePage,
   onSelect,
   dashboard,
@@ -137,4 +138,4 @@ export function Sidebar({
       </div>
     </aside>
   );
-}
+});

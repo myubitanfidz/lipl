@@ -28,9 +28,6 @@ import type {
   ZipPackageInfo,
 } from "../types/havenamp";
 
-export const HAVENAMP_EVENT_PREFIX = "havenamp:";
-export const HAVENAMP_STORAGE_PREFIX = "havenamp_";
-
 interface WailsAppBindings {
   GetAppVersion(): Promise<string>;
   GetDashboardState(): Promise<DashboardState>;
@@ -131,79 +128,14 @@ function getApp(): WailsAppBindings {
   return app;
 }
 
-export const havenampApi: WailsAppBindings = {
-  GetAppVersion: () => getApp().GetAppVersion(),
-  GetDashboardState: () => getApp().GetDashboardState(),
-  CheckForUpdates: () => getApp().CheckForUpdates(),
-  ApplyUpdateAsset: (assetName, downloadUrl) => getApp().ApplyUpdateAsset(assetName, downloadUrl),
-  RunFirstTimeSetup: () => getApp().RunFirstTimeSetup(),
-  StartAllServices: () => getApp().StartAllServices(),
-  StopAllServices: () => getApp().StopAllServices(),
-  StartService: (id) => getApp().StartService(id),
-  StopService: (id) => getApp().StopService(id),
-  ReloadService: (id) => getApp().ReloadService(id),
-  SetMinimizeToTray: (enabled) => getApp().SetMinimizeToTray(enabled),
-  QuitApp: () => getApp().QuitApp(),
-  GetSettings: () => getApp().GetSettings(),
-  UpdateSettings: (payload) => getApp().UpdateSettings(payload),
-  ResetDefaultSettings: () => getApp().ResetDefaultSettings(),
-  RunHealthCheck: () => getApp().RunHealthCheck(),
-  GetShareStatus: () => getApp().GetShareStatus(),
-  SetShareProvider: (provider) => getApp().SetShareProvider(provider),
-  DownloadCloudflared: () => getApp().DownloadCloudflared(),
-  DownloadNgrok: () => getApp().DownloadNgrok(),
-  SaveNgrokAuthToken: (token) => getApp().SaveNgrokAuthToken(token),
-  StartProjectShare: (projectId) => getApp().StartProjectShare(projectId),
-  StartProjectShareWithProvider: (projectId, provider) =>
-    getApp().StartProjectShareWithProvider(projectId, provider),
-  StopProjectShare: (projectId) => getApp().StopProjectShare(projectId),
-  StopAllShares: () => getApp().StopAllShares(),
-  OpenExternalURL: (rawUrl) => getApp().OpenExternalURL(rawUrl),
-  GetSSLStatus: () => getApp().GetSSLStatus(),
-  TrustLocalRootCA: () => getApp().TrustLocalRootCA(),
-  ToggleProjectSSL: (id, enabled) => getApp().ToggleProjectSSL(id, enabled),
-  ListProjects: () => getApp().ListProjects(),
-  PickFolderDialog: (title) => getApp().PickFolderDialog(title),
-  PickSQLFileDialog: (title) => getApp().PickSQLFileDialog(title),
-  PickZipFileDialog: (title) => getApp().PickZipFileDialog(title),
-  SaveSQLFileDialog: (defaultFilename) => getApp().SaveSQLFileDialog(defaultFilename),
-  InspectBinaryZip: (zipPath) => getApp().InspectBinaryZip(zipPath),
-  InstallBinaryZip: (zipPath, activateAfterInstall) =>
-    getApp().InstallBinaryZip(zipPath, activateAfterInstall),
-  AddProject: (rootPath, customDomain) => getApp().AddProject(rootPath, customDomain),
-  RelocateProject: (id, newRootPath) => getApp().RelocateProject(id, newRootPath),
-  RemoveProject: (id) => getApp().RemoveProject(id),
-  SyncAllVHostsAndHosts: () => getApp().SyncAllVHostsAndHosts(),
-  OpenProjectInBrowser: (domain) => getApp().OpenProjectInBrowser(domain),
-  OpenAdminer: () => getApp().OpenAdminer(),
-  ListDatabases: () => getApp().ListDatabases(),
-  CreateDatabase: (name) => getApp().CreateDatabase(name),
-  DropDatabase: (name) => getApp().DropDatabase(name),
-  ImportDatabaseSQL: (dbName, sqlFilePath) => getApp().ImportDatabaseSQL(dbName, sqlFilePath),
-  ExportDatabaseSQL: (dbName, outFilePath) => getApp().ExportDatabaseSQL(dbName, outFilePath),
-  OpenFolderInExplorer: (path) => getApp().OpenFolderInExplorer(path),
-  OpenRuntimeFolder: () => getApp().OpenRuntimeFolder(),
-  OpenTerminal: () => getApp().OpenTerminal(),
-  GetDatabaseInfo: () => getApp().GetDatabaseInfo(),
-  GetModulesState: () => getApp().GetModulesState(),
-  SwitchPHPVersion: (versionName) => getApp().SwitchPHPVersion(versionName),
-  TogglePHPExtension: (extName, enabled) => getApp().TogglePHPExtension(extName, enabled),
-  GetLogSources: () => getApp().GetLogSources(),
-  ReadLog: (sourceId, maxLines) => getApp().ReadLog(sourceId, maxLines),
-  ClearLog: (sourceId) => getApp().ClearLog(sourceId),
-  InspectCorePorts: () => getApp().InspectCorePorts(),
-  FreeConflictingPort: (port) => getApp().FreeConflictingPort(port),
-  OpenProjectTerminal: (projectPath) => getApp().OpenProjectTerminal(projectPath),
-  OpenProjectInVSCode: (projectPath) => getApp().OpenProjectInVSCode(projectPath),
-  GetPHPQuickConfig: () => getApp().GetPHPQuickConfig(),
-  UpdatePHPQuickConfig: (input) => getApp().UpdatePHPQuickConfig(input),
-  GetPortConflicts: () => getApp().GetPortConflicts(),
-  SwitchToSafePorts: () => getApp().SwitchToSafePorts(),
-  IsRootCATrusted: () => getApp().IsRootCATrusted(),
-  GetDefaultProjectsDir: () => getApp().GetDefaultProjectsDir(),
-  CreateProject: (req) => getApp().CreateProject(req),
-  CancelProjectCreate: () => getApp().CancelProjectCreate(),
-};
+export const havenampApi: WailsAppBindings = new Proxy({} as WailsAppBindings, {
+  get(_target, prop: string) {
+    return (...args: unknown[]) => {
+      const app = getApp() as unknown as Record<string, (...a: unknown[]) => unknown>;
+      return app[prop](...args);
+    };
+  },
+});
 
 export function subscribeWailsEvent<T>(eventName: string, handler: (payload: T) => void): () => void {
   const rt = window.runtime;

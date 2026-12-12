@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { formatError, havenampApi } from "../lib/wailsBridge";
 import type { PortConflictInfo, SettingsResult } from "../types/havenamp";
 
@@ -9,7 +9,7 @@ interface PortConflictBannerProps {
 }
 
 /** Displays detected port conflicts with process attribution and a 1-click safe-port switch. */
-export function PortConflictBanner({
+export const PortConflictBanner = memo(function PortConflictBanner({
   conflicts,
   onResolved,
   onNotify,
@@ -86,4 +86,4 @@ export function PortConflictBanner({
       </ul>
     </div>
   );
-}
+});

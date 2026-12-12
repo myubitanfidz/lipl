@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { PortConflictBanner } from "../components/PortConflictBanner";
 import { formatError, havenampApi, subscribeWailsEvent } from "../lib/wailsBridge";
 import type {
@@ -33,7 +33,7 @@ function getPidSummary(pids: number[]): string {
   return pids.length > 0 ? `PID ${pids.join(", ")}` : "PID —";
 }
 
-export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeViewProps) {
+export const HomeView = memo(function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeViewProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [setupReport, setSetupReport] = useState<SetupReport | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -59,13 +59,14 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
     }
   }, []);
 
-  const loadTelemetry = useCallback(async () => {
+  const loadTelemetry = useCallback(async (isActive?: () => boolean) => {
     const [projectsRes, sslRes, shareRes, conflictsRes] = await Promise.allSettled([
       havenampApi.ListProjects(),
       havenampApi.GetSSLStatus(),
       havenampApi.GetShareStatus(),
       havenampApi.GetPortConflicts(),
     ]);
+    if (isActive && !isActive()) return;
     if (projectsRes.status === "fulfilled") {
       setProjects(projectsRes.value);
     }
@@ -82,27 +83,7 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
 
   useEffect(() => {
     let active = true;
-    void (async () => {
-      const [projectsRes, sslRes, shareRes, conflictsRes] = await Promise.allSettled([
-        havenampApi.ListProjects(),
-        havenampApi.GetSSLStatus(),
-        havenampApi.GetShareStatus(),
-        havenampApi.GetPortConflicts(),
-      ]);
-      if (!active) return;
-      if (projectsRes.status === "fulfilled") {
-        setProjects(projectsRes.value);
-      }
-      if (sslRes.status === "fulfilled") {
-        setSslStatus(sslRes.value);
-      }
-      if (shareRes.status === "fulfilled") {
-        applyShareStatus(shareRes.value);
-      }
-      if (conflictsRes.status === "fulfilled") {
-        setConflicts(Array.isArray(conflictsRes.value) ? conflictsRes.value : []);
-      }
-    })();
+    void loadTelemetry(() => active);
 
     const unsubShare = subscribeWailsEvent<ShareStatus>("share:updated", (payload) => {
       applyShareStatus(payload);
@@ -119,16 +100,18 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
       unsubShare();
       unsubConflict();
     };
-  }, [applyShareStatus]);
+  }, [applyShareStatus, loadTelemetry]);
 
-  const runAction = async (key: string, fn: () => Promise<void>) => {
+  const runAction = async (key: string, fn: () => Promise<void>, checkConflicts = true) => {
     setBusyKey(key);
     try {
       await fn();
-      await Promise.all([onRefresh(), loadConflicts()]);
+      await (checkConflicts ? Promise.all([onRefresh(), loadConflicts()]) : onRefresh());
     } catch (err) {
       onNotify("err", formatError(err));
-      await loadConflicts();
+      if (checkConflicts) {
+        await loadConflicts();
+      }
     } finally {
       setBusyKey(null);
     }
@@ -148,12 +131,16 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
     });
 
   const handleOpenAdminer = () =>
-    runAction("adminer", async () => {
-      const res = await havenampApi.OpenAdminer();
-      if (res.message) {
-        onNotify(res.success ? "ok" : "warn", res.message);
-      }
-    });
+    runAction(
+      "adminer",
+      async () => {
+        const res = await havenampApi.OpenAdminer();
+        if (res.message) {
+          onNotify(res.success ? "ok" : "warn", res.message);
+        }
+      },
+      false
+    );
 
   const handleSetup = () =>
     runAction("setup", async () => {
@@ -171,17 +158,19 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
     });
 
   const handleToggleShare = (project: Project, isSharing: boolean) =>
-    runAction(`share-${project.id}`, async () => {
-      if (isSharing) {
-        await havenampApi.StopProjectShare(project.id);
-        onNotify("ok", `Stopped tunnel for ${project.domain}`);
-      } else {
-        const tunnel = await havenampApi.StartProjectShare(project.id);
-        onNotify("ok", `Sharing ${project.domain} at ${tunnel.publicUrl}`);
-      }
-      const nextShare = await havenampApi.GetShareStatus();
-      applyShareStatus(nextShare);
-    });
+    runAction(
+      `share-${project.id}`,
+      async () => {
+        if (isSharing) {
+          await havenampApi.StopProjectShare(project.id);
+          onNotify("ok", `Stopped tunnel for ${project.domain}`);
+        } else {
+          const tunnel = await havenampApi.StartProjectShare(project.id);
+          onNotify("ok", `Sharing ${project.domain} at ${tunnel.publicUrl}`);
+        }
+      },
+      false
+    );
 
   const services = dashboard?.services ?? [];
   const totalServices = services.length;
@@ -576,4 +565,4 @@ export function HomeView({ dashboard, onRefresh, onNotify, onNavigate }: HomeVie
       </footer>
     </div>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { formatError, havenampApi } from "../lib/wailsBridge";
 import type { DatabaseInfo, DatabaseOverview } from "../types/havenamp";
 
@@ -9,7 +9,7 @@ interface DatabaseViewProps {
   onNotify: (tone: "ok" | "warn" | "err", message: string) => void;
 }
 
-export function DatabaseView({
+export const DatabaseView = memo(function DatabaseView({
   droppedSQLPath,
   onConsumeSQLDrop,
   onRefreshDashboard,
@@ -437,4 +437,4 @@ export function DatabaseView({
       </div>
     </div>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatError, havenampApi } from "../lib/wailsBridge";
 import type { LogSource, PortStatus } from "../types/havenamp";
 
@@ -16,7 +16,7 @@ interface LogsPortsViewProps {
   windowVisible?: boolean;
 }
 
-export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewProps) {
+export const LogsPortsView = memo(function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewProps) {
   const [sources, setSources] = useState<LogSource[]>([]);
   const [activeSource, setActiveSource] = useState("nginx-error");
   const [lines, setLines] = useState<string[]>([]);
@@ -273,4 +273,4 @@ export function LogsPortsView({ onNotify, windowVisible = true }: LogsPortsViewP
       </section>
     </div>
   );
-}
+});
