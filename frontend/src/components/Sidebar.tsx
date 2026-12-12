@@ -40,7 +40,6 @@ export function Sidebar({
       ? `${mysqlSvc.memoryMB.toFixed(1)} MB`
       : "-";
   const minimizeToTray = dashboard?.config.minimizeToTray ?? true;
-  const effectivePage: NavPage = activePage === "modules" ? "settings" : activePage;
 
   const readyDotClass = !dashboard
     ? "dot dot-muted"
@@ -72,7 +71,7 @@ export function Sidebar({
 
         <nav className="nav-list" aria-label="Main navigation">
           {NAV_ITEMS.map((item) => {
-            const isActive = effectivePage === item.id;
+            const isActive = activePage === item.id;
             const badge =
               item.id === "projects"
                 ? String(dashboard?.projectCount ?? 0)

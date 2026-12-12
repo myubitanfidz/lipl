@@ -217,7 +217,7 @@ export default function App() {
             />
           )}
           {page === "logs" && <LogsPortsView onNotify={notify} windowVisible={isWindowActive} />}
-          {(page === "settings" || page === "modules") && (
+          {page === "settings" && (
             <SettingsView
               runtimeRoot={dashboard?.runtimeRoot ?? ""}
               appVersion={currentAppVersion}

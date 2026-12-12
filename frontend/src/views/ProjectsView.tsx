@@ -812,7 +812,7 @@ export function ProjectsView({
                         )}
                       </div>
                       {ngrokTokenError && (
-                        <div id={`${ngrokTokenId}-err`} className="ngrok-token-error" role="alert">
+                        <div id={`${ngrokTokenId}-err`} className="field-error" role="alert">
                           {ngrokTokenError}
                         </div>
                       )}

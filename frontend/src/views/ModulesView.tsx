@@ -3,7 +3,6 @@ import { formatError, havenampApi } from "../lib/wailsBridge";
 import type { DatabaseOverview, ModulesState, ZipPackageInfo } from "../types/havenamp";
 
 interface ModulesViewProps {
-  embedded?: boolean;
   droppedZipPath: string | null;
   onConsumeZipDrop: () => void;
   onRefreshDashboard: () => Promise<void>;
@@ -11,7 +10,6 @@ interface ModulesViewProps {
 }
 
 export function ModulesView({
-  embedded = false,
   droppedZipPath,
   onConsumeZipDrop,
   onRefreshDashboard,
@@ -159,38 +157,7 @@ export function ModulesView({
   };
 
   return (
-    <div className={embedded ? "section-group" : "page"}>
-      {!embedded && (
-        <div className="page-header">
-          <div>
-            <h2 className="page-title">Modules & Versions</h2>
-            <p className="page-desc">
-              Drop official PHP NTS, Nginx, MySQL ZIP archives, or{" "}
-              <span className="mono">adminer.php</span> for automatic install and trimming.
-            </p>
-          </div>
-
-          <div className="btn-row">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busyKey !== null}
-              onClick={() => void handlePickPackage("zip")}
-            >
-              {busyKey === "inspect-zip" ? "Scanning..." : "Install from ZIP"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={busyKey !== null}
-              onClick={() => void handlePickPackage("adminer")}
-            >
-              Install adminer.php
-            </button>
-          </div>
-        </div>
-      )}
-
+    <div className="section-group">
       <div
         className={`dropzone ${dragging ? "dragging" : ""}`}
         onDragEnter={() => setDragging(true)}
@@ -214,26 +181,24 @@ export function ModulesView({
           <span className="mono">adminer.php</span> installs to{" "}
           <span className="mono">runtime\bin\adminer\adminer.php</span>.
         </div>
-        {embedded && (
-          <div className="btn-row" style={{ justifyContent: "center", marginTop: 12 }}>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={busyKey !== null}
-              onClick={() => void handlePickPackage("zip")}
-            >
-              {busyKey === "inspect-zip" ? "Scanning..." : "Install from ZIP"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              disabled={busyKey !== null}
-              onClick={() => void handlePickPackage("adminer")}
-            >
-              Install adminer.php
-            </button>
-          </div>
-        )}
+        <div className="btn-row" style={{ justifyContent: "center", marginTop: 12 }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={busyKey !== null}
+            onClick={() => void handlePickPackage("zip")}
+          >
+            {busyKey === "inspect-zip" ? "Scanning..." : "Install from ZIP"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            disabled={busyKey !== null}
+            onClick={() => void handlePickPackage("adminer")}
+          >
+            Install adminer.php
+          </button>
+        </div>
       </div>
 
       {installNotice && !pendingZip && (
@@ -255,7 +220,7 @@ export function ModulesView({
       )}
 
       {pendingZip && (
-        <div className="banner banner-info">
+        <div className="notice notice-info" style={{ display: "block" }}>
           <div style={{ fontWeight: 600, marginBottom: 6 }}>
             Ready to Install: {pendingZip.displayName}{" "}
             <span className="mono">({pendingZip.versionName})</span>
